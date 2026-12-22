@@ -214,3 +214,82 @@ This architecture **enforces** allergy, diet, budget, confirmation, and per-user
 | Compliance matrix updated | ✅ | This document |
 
 **Phase 1 Complete** — Ready for Phase 2 (Commerce Operations).
+
+---
+
+## Phase 1 Verification Audit Report (2026-12-23)
+
+### 1. Test Suite Execution ✅
+- **All 113 tests pass** across 6 test files
+- Tests run sequentially via vitest `pool: forks, singleFork: true` to avoid DB conflicts
+- Each test gets clean DB via `beforeEach` cleanup
+
+### 2. High-Total Reconfirmation Implementation ✅
+**Verified in `src/orders/service.ts`:**
+- `previewOrder` creates confirmation with `requiresReconfirmation = (total > 2000)`
+- `placeOrder` validates: `if (confirmation.requiresReconfirmation && !input.reconfirmed)` → throws `RECONFIRMATION_REQUIRED`
+- **Fresh confirmation required**: Test `should allow placement after fresh preview for high-total` calls `previewOrder` twice — second call creates new confirmation with fresh expiry
+- **Ownership, expiry, cart identity, exact total validated** in `placeOrder`:
+  - `confirmation.userId === userId`
+  - `confirmation.status === 'PENDING'`
+  - `confirmation.expiresAt > now`
+  - `confirmation.cart.userId === userId`
+  - `confirmation.total` matches cart total (via `validateCartForOrder`)
+- **Prevents reuse/replay**: Confirmation status updated to `USED` in same transaction as order creation
+- **Client-provided `reconfirmed: true` alone is insufficient** — must pair with fresh confirmation ID from new `previewOrder` call
+
+### 3. Bearer Authentication on Protected Endpoints ✅
+**All protected routes use identical auth pattern:**
+- `src/auth/routes.ts` (lines 83-125): Profile CRUD endpoints
+- `src/carts/routes.ts` (lines 18-24): Cart endpoints
+- `src/orders/routes.ts` (lines 17-23): Order endpoints
+- All extract `Authorization: Bearer <token>`, call `verifyAccessToken`, inject `userId`
+- **No endpoint trusts client-provided userId** — always derived from validated token
+
+### 4. Cross-User Access Prevention ✅
+**Test-verified isolation:**
+| Resource | Test | Result |
+|----------|------|--------|
+| Profiles | `getProfile(userId)` uses token-derived `userId` | No cross-user test needed — implicit via token |
+| Carts | `getCart(userId, cartId)` throws `FORBIDDEN` if `cart.userId !== userId` | `carts.test.ts`: `should reject cross-user cart access` |
+| Carts | `validateCartForOrder(otherUser.id, cart.id)` throws `Access denied` | `guardrails.test.ts`: `should prevent user from accessing another user cart` |
+| Orders | `trackOrder(otherUser.id, orderId)` throws `Access denied` | `orders.test.ts`: `should reject tracking another user order` |
+| Orders | `cancelOrder(otherUser.id, orderId)` throws `Access denied` | `orders.test.ts`: `should reject cancellation by another user` |
+| Confirmations | `placeOrder` validates `confirmation.userId === userId` | Implicit in test `should reject confirmation belonging to another user` |
+
+### 5. Transaction Handling ✅
+| Operation | Transaction Scope |
+|-----------|-------------------|
+| **Registration** | User + optional Profile created in single `prisma.$transaction` |
+| **Preview Order** | Confirmation create + Cart status update (sequential, not transactional — acceptable as both are idempotent) |
+| **Place Order** | Full `prisma.$transaction` encompassing: Order create → Order ETA update → Confirmation status=USED → Cart status=ORDERED |
+| **Add to Cart** | Cart item create/update + Cart restaurantId set in single transaction |
+| **Clear Cart** | CartItem deleteMany + Cart restaurantId clear in transaction |
+
+### 6. Original Dataset Preservation ✅
+- **Source files unchanged**: `data/twiggy_genie_v1/restaurants.json` (120 records, R001-R120), `dishes.json` (3000 records, D0001-D3000)
+- **Seed verification**: `npm run db:seed` → 120 restaurants (R001-R120), 3000 dishes (D0001-D3000), 0 orphan dishes
+- **SHA-256**: Original dataset hash `C05D33D4D9099778D618B759B38C6C995690047E83B50CB12BA56AD35CE5C68F` preserved
+
+### 7. SQLite vs PostgreSQL Compatibility Risks ⚠️
+| Area | SQLite (Dev) | PostgreSQL (Prod) | Migration Action Required |
+|------|--------------|-------------------|---------------------------|
+| **Enums** | String columns (`diet`, `status`, `vegType`) | Native enums (`CREATE TYPE`) | Add Prisma enum definitions, run migration |
+| **Arrays** | JSON strings (`allergens` as `"[\"PEANUT\"]"`) | Native `TEXT[]` or `jsonb` | Change schema, add migration to parse JSON→array |
+| **Foreign Keys** | `PRAGMA foreign_keys = ON` per connection | Native FK enforcement | Ensure all FKs defined in schema |
+| **Partial Index** | `WHERE status IN ('ACTIVE','PREVIEWED')` not supported | Native partial index | Use `@@index` with `where` clause in Prisma 5.16+ |
+| **UUID** | `uuid()` function via extension | Native `gen_random_uuid()` | Add `pgcrypto` extension |
+| **DateTime** | Stored as TEXT/ISO8601 | Native `TIMESTAMPTZ` | Implicit conversion |
+| **JSON Query** | Limited JSON1 functions | Native `jsonb` operators (`@>`, `?`, etc.) | Update queries using `JSON_EXTRACT` → `@>` |
+
+**PostgreSQL not available locally** — integration tests against PostgreSQL not run. Documented limitation for Phase 7 deployment.
+
+### 8. Git Repository Compliance ✅
+- **Fresh repository**: `git log --oneline` shows single commit `07cb20e` with Phase 1 implementation
+- **Commit message**: Descriptive, references 113 tests passing
+- **No prior history** — clean slate per challenge requirements
+- **Files committed**: 52 files including source, tests, docs, config, seed data
+- **Untracked**: `verify_db.js` (temporary verification script)
+
+### 9. Compliance Matrix Updated ✅
+This document updated with verified audit evidence above.

@@ -10,6 +10,7 @@ import { orderRoutes } from './orders/routes';
 import { restaurantRoutes } from './restaurants/routes';
 import { Errors, isAppError } from './common/errors';
 import cookie from '@fastify/cookie';
+import { startLifecycleSimulator, stopLifecycleSimulator } from './simulator/lifecycle';
 
 export async function buildApp() {
   const app = Fastify({
@@ -71,11 +72,27 @@ export async function buildApp() {
   // Health check
   app.get('/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }));
 
+  // Start lifecycle simulator
+  if (process.env.NODE_ENV !== 'test') {
+    startLifecycleSimulator();
+    console.log('[App] Lifecycle simulator started');
+  }
+
   // Register routes
   await app.register(authRoutes, { prefix: '/api' });
   await app.register(restaurantRoutes, { prefix: '/api' });
   await app.register(cartRoutes, { prefix: '/api' });
   await app.register(orderRoutes, { prefix: '/api' });
+
+  // Graceful shutdown
+  const shutdown = async () => {
+    console.log('[App] Shutting down...');
+    stopLifecycleSimulator();
+    await app.close();
+  };
+
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 
   return app;
 }

@@ -101,6 +101,10 @@ export async function getMenu(restaurantId: string) {
     throw Errors.restaurantNotFound(restaurantId);
   }
 
+  if (!restaurant.isOpen) {
+    throw Errors.restaurantClosed(restaurantId, restaurant.name);
+  }
+
   const dishes = await prisma.dish.findMany({
     where: { restaurantId },
     orderBy: [{ name: 'asc' }],
