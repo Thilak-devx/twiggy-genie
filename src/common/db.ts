@@ -1,0 +1,152 @@
+/**
+ * Database utilities for handling JSON fields and string enums
+ * SQLite-compatible schema uses JSON strings for arrays and strings for enums
+ */
+
+// Allergen constants
+export const ALLERGENS = [
+  'DAIRY', 'EGG', 'GLUTEN', 'PEANUT', 'SHELLFISH', 'SOY', 'TREE_NUT'
+] as const;
+
+export type Allergen = typeof ALLERGENS[number];
+
+// Diet constants
+export const DIETS = ['VEG', 'NONVEG', 'JAIN'] as const;
+export type Diet = typeof DIETS[number];
+
+// VegType constants (for dishes)
+export const VEG_TYPES = ['VEG', 'NONVEG', 'EGG'] as const;
+export type VegType = typeof VEG_TYPES[number];
+
+// OrderStatus constants
+export const ORDER_STATUSES = [
+  'PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'
+] as const;
+export type OrderStatus = typeof ORDER_STATUSES[number];
+
+// CartStatus constants
+export const CART_STATUSES = ['ACTIVE', 'PREVIEWED', 'ORDERED', 'ABANDONED'] as const;
+export type CartStatus = typeof CART_STATUSES[number];
+
+// ConfirmationStatus constants
+export const CONFIRMATION_STATUSES = ['PENDING', 'CONFIRMED', 'EXPIRED', 'USED'] as const;
+export type ConfirmationStatus = typeof CONFIRMATION_STATUSES[number];
+
+/**
+ * Parse allergens JSON string to array
+ */
+export function parseAllergens(json: string | null | undefined): Allergen[] {
+  if (!json) return [];
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? parsed.filter(a => ALLERGENS.includes(a as Allergen)) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Stringify allergens array to JSON
+ */
+export function stringifyAllergens(arr: Allergen[]): string {
+  return JSON.stringify(arr);
+}
+
+/**
+ * Validate and normalize diet string
+ */
+export function parseDiet(str: string | null | undefined): Diet {
+  if (!str) return 'VEG';
+  const upper = str.toUpperCase();
+  return DIETS.includes(upper as Diet) ? upper as Diet : 'VEG';
+}
+
+/**
+ * Validate and normalize veg type string
+ */
+export function parseVegType(str: string | null | undefined): VegType {
+  if (!str) return 'VEG';
+  const upper = str.toUpperCase();
+  return VEG_TYPES.includes(upper as VegType) ? upper as VegType : 'VEG';
+}
+
+/**
+ * Validate order status
+ */
+export function parseOrderStatus(str: string | null | undefined): OrderStatus {
+  if (!str) return 'PLACED';
+  const upper = str.toUpperCase();
+  return ORDER_STATUSES.includes(upper as OrderStatus) ? upper as OrderStatus : 'PLACED';
+}
+
+/**
+ * Validate cart status
+ */
+export function parseCartStatus(str: string | null | undefined): CartStatus {
+  if (!str) return 'ACTIVE';
+  const upper = str.toUpperCase();
+  return CART_STATUSES.includes(upper as CartStatus) ? upper as CartStatus : 'ACTIVE';
+}
+
+/**
+ * Validate confirmation status
+ */
+export function parseConfirmationStatus(str: string | null | undefined): ConfirmationStatus {
+  if (!str) return 'PENDING';
+  const upper = str.toUpperCase();
+  return CONFIRMATION_STATUSES.includes(upper as ConfirmationStatus) ? upper as ConfirmationStatus : 'PENDING';
+}
+
+/**
+ * Check if user diet allows dish
+ */
+export function checkDietCompatibility(userDiet: Diet, dishVegType: VegType, dishJainFriendly: boolean): { allowed: boolean; reason?: string } {
+  switch (userDiet) {
+    case 'VEG':
+      if (dishVegType === 'NONVEG') {
+        return { allowed: false, reason: 'Non-vegetarian dish not allowed for vegetarian diet' };
+      }
+      return { allowed: true };
+
+    case 'JAIN':
+      if (dishVegType === 'NONVEG') {
+        return { allowed: false, reason: 'Non-vegetarian dish not allowed for Jain diet' };
+      }
+      if (!dishJainFriendly) {
+        return { allowed: false, reason: 'Dish not Jain-friendly' };
+      }
+      return { allowed: true };
+
+    case 'NONVEG':
+      return { allowed: true };
+
+    default:
+      return { allowed: false, reason: 'Unknown diet type' };
+  }
+}
+
+/**
+ * Check if dish contains user allergens
+ */
+export function checkAllergenConflict(userAllergens: Allergen[], dishAllergens: Allergen[]): { allowed: boolean; conflicts: Allergen[] } {
+  const conflicts = userAllergens.filter(a => dishAllergens.includes(a));
+  return {
+    allowed: conflicts.length === 0,
+    conflicts,
+  };
+}
+
+/**
+ * Check budget
+ * Note: null or 0 budget means no limit
+ */
+export function checkBudget(userBudget: number | null, orderTotal: number): { allowed: boolean; budget: number | null; total: number } {
+  if (userBudget === null || userBudget === 0) {
+    return { allowed: true, budget: null, total: orderTotal };
+  }
+  return {
+    allowed: orderTotal <= userBudget,
+    budget: userBudget,
+    total: orderTotal,
+  };
+}

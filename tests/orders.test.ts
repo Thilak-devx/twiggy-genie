@@ -1,0 +1,397 @@
+/**
+ * Order Tests
+ * Tests preview, confirmation, placement, tracking, cancellation
+ */
+
+import { describe, it, expect, beforeEach } from 'vitest';
+import { testPrisma, createTestUserWithProfile, uniqueId } from './setup';
+import { previewOrder, placeOrder, trackOrder, cancelOrder } from '../src/orders/service';
+import { getOrCreateActiveCart, addToCart } from '../src/carts/service';
+import { Errors } from '../src/common/errors';
+
+describe('Order Service', () => {
+  let user: Awaited<ReturnType<typeof createTestUserWithProfile>>;
+  let highBudgetUser: Awaited<ReturnType<typeof createTestUserWithProfile>>;
+  let vegDishId: string;
+  let nonVegDishId: string;
+  let expensiveDishId: string;
+  let restaurantId: string;
+
+  beforeEach(async () => {
+    user = await createTestUserWithProfile({ 
+      email: 'ordertest@example.com',
+      diet: 'VEG',
+      allergens: [],
+      defaultBudget: 1000,
+      address: 'Order Test Address',
+      lat: 12.9716,
+      lng: 77.5946,
+    });
+
+    // Create user with high budget for high-total tests
+    highBudgetUser = await createTestUserWithProfile({ 
+      email: 'hightotal@example.com',
+      diet: 'VEG',
+      allergens: [],
+      defaultBudget: 5000,
+      address: 'High Total Address',
+      lat: 12.9716,
+      lng: 77.5946,
+    });
+
+    // Create test restaurant
+    const restaurant = await testPrisma.restaurant.create({
+      data: {
+        id: uniqueId('R'),
+        name: 'Order Test Restaurant',
+        city: 'Bengaluru',
+        cuisine: 'Test',
+        description: 'Test',
+        lat: 12.97,
+        lng: 77.59,
+        rating: 4.5,
+        openHours: '10:00-23:00',
+        isOpen: true,
+        priceBand: 2,
+      },
+    });
+    restaurantId = restaurant.id;
+
+    // Create test dishes
+    const vegDish = await testPrisma.dish.create({
+      data: {
+        id: uniqueId('D'),
+        restaurantId,
+        name: 'Veg Biryani',
+        vegType: 'VEG',
+        jainFriendly: true,
+        spiceLevel: 2,
+        allergens: '[]',
+        price: 300,
+        prepMinutes: 20,
+        rating: 4.5,
+      },
+    });
+    vegDishId = vegDish.id;
+
+    const nonVegDish = await testPrisma.dish.create({
+      data: {
+        id: uniqueId('D'),
+        restaurantId,
+        name: 'Chicken Biryani',
+        vegType: 'NONVEG',
+        jainFriendly: false,
+        spiceLevel: 3,
+        allergens: '[]',
+        price: 400,
+        prepMinutes: 25,
+        rating: 4.5,
+      },
+    });
+    nonVegDishId = nonVegDish.id;
+
+    // Expensive dish for high-total test
+    const expensiveDish = await testPrisma.dish.create({
+      data: {
+        id: uniqueId('D'),
+        restaurantId,
+        name: 'Premium Veg Platter',
+        vegType: 'VEG',
+        jainFriendly: true,
+        spiceLevel: 2,
+        allergens: '[]',
+        price: 2500, // Above 2000 threshold
+        prepMinutes: 30,
+        rating: 4.8,
+      },
+    });
+    expensiveDishId = expensiveDish.id;
+  });
+
+  describe('previewOrder', () => {
+    it('should create confirmation for valid cart', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 2 });
+
+      const result = await previewOrder(user.id);
+
+      expect(result.confirmationId).toBeDefined();
+      expect(result.total).toBe(600);
+      expect(result.etaMinutes).toBeGreaterThan(0);
+      expect(result.requiresReconfirmation).toBe(false);
+      expect(result.expiresAt).toBeDefined();
+
+      // Verify confirmation in database
+      const confirmation = await testPrisma.confirmation.findUnique({
+        where: { id: result.confirmationId },
+      });
+      expect(confirmation).toBeDefined();
+      expect(confirmation!.status).toBe('PENDING');
+      expect(confirmation!.requiresReconfirmation).toBe(false);
+    });
+
+    it('should set requiresReconfirmation for orders > ₹2000', async () => {
+      await addToCart(highBudgetUser.id, { dishId: expensiveDishId, quantity: 1 });
+
+      const result = await previewOrder(highBudgetUser.id);
+
+      expect(result.total).toBe(2500);
+      expect(result.requiresReconfirmation).toBe(true);
+    });
+
+    it('should reject empty cart', async () => {
+      await expect(previewOrder(user.id)).rejects.toThrow('Cart is empty');
+    });
+
+    it('should reject order exceeding budget', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 4 }); // Total 1200 > budget 1000
+
+      await expect(previewOrder(user.id)).rejects.toThrow('exceeds budget');
+    });
+
+    it('should accept intent-level budget override', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 4 }); // Total 1200
+
+      // Provide higher budget for this order
+      const result = await previewOrder(user.id, { budget: 1500 });
+      expect(result.total).toBe(1200);
+    });
+
+    it('should reject with intent budget also exceeded', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 4 }); // Total 1200
+
+      await expect(previewOrder(user.id, { budget: 500 })).rejects.toThrow('exceeds budget');
+    });
+
+    it('should calculate ETA based on distance', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+
+      const result = await previewOrder(user.id);
+      expect(result.etaMinutes).toBeGreaterThan(20); // At least prep time + buffer
+    });
+
+    it('should update cart status to PREVIEWED', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      await previewOrder(user.id);
+
+      const cart = await testPrisma.cart.findFirst({
+        where: { userId: user.id, status: 'PREVIEWED' },
+      });
+      expect(cart).toBeDefined();
+    });
+  });
+
+  describe('placeOrder', () => {
+    it('should place order with valid confirmation', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+
+      const result = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      expect(result.orderId).toBeDefined();
+      expect(result.status).toBe('PLACED');
+      expect(result.total).toBe(300);
+      expect(result.etaMinutes).toBeGreaterThan(0);
+
+      // Verify order in database
+      const order = await testPrisma.order.findUnique({
+        where: { id: result.orderId },
+      });
+      expect(order).toBeDefined();
+      expect(order!.status).toBe('PLACED');
+      expect(order!.userId).toBe(user.id);
+    });
+
+    it('should reject invalid confirmation ID', async () => {
+      await expect(placeOrder(user.id, { confirmationId: '00000000-0000-0000-0000-000000000000' }))
+        .rejects.toThrow('Confirmation not found');
+    });
+
+    it('should reject confirmation belonging to another user', async () => {
+      const otherUser = await createTestUserWithProfile({ 
+        email: 'other@example.com',
+        diet: 'VEG',
+        address: 'Other',
+        lat: 12.9,
+        lng: 77.5,
+      });
+
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+
+      await expect(placeOrder(otherUser.id, { confirmationId: preview.confirmationId }))
+        .rejects.toThrow('belongs to another user');
+    });
+
+    it('should reject expired confirmation', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+
+      // Manually expire confirmation
+      await testPrisma.confirmation.update({
+        where: { id: preview.confirmationId },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+
+      await expect(placeOrder(user.id, { confirmationId: preview.confirmationId }))
+        .rejects.toThrow('Confirmation has expired');
+    });
+
+    it('should reject used confirmation', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+
+      // Mark as used
+      await testPrisma.confirmation.update({
+        where: { id: preview.confirmationId },
+        data: { status: 'USED' },
+      });
+
+      await expect(placeOrder(user.id, { confirmationId: preview.confirmationId }))
+        .rejects.toThrow('Confirmation status is USED');
+    });
+
+    it('should require reconfirmation for high-total orders', async () => {
+      await addToCart(highBudgetUser.id, { dishId: expensiveDishId, quantity: 1 });
+      const preview = await previewOrder(highBudgetUser.id);
+
+      expect(preview.requiresReconfirmation).toBe(true);
+
+      // Try to place with same confirmation - should fail
+      await expect(placeOrder(highBudgetUser.id, { confirmationId: preview.confirmationId }))
+        .rejects.toThrow('reconfirmation required');
+    });
+
+    it('should allow placement after fresh preview for high-total', async () => {
+      await addToCart(highBudgetUser.id, { dishId: expensiveDishId, quantity: 1 });
+      const preview1 = await previewOrder(highBudgetUser.id);
+      expect(preview1.requiresReconfirmation).toBe(true);
+
+      // Fresh preview (simulating user reconfirming)
+      const preview2 = await previewOrder(highBudgetUser.id);
+
+      // Now place with new confirmation and reconfirmed flag
+      const result = await placeOrder(highBudgetUser.id, { confirmationId: preview2.confirmationId, reconfirmed: true });
+      expect(result.orderId).toBeDefined();
+      expect(result.total).toBe(2500);
+    });
+
+    it('should update confirmation status to USED', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+      await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      const confirmation = await testPrisma.confirmation.findUnique({
+        where: { id: preview.confirmationId },
+      });
+      expect(confirmation!.status).toBe('USED');
+    });
+
+    it('should update cart status to ORDERED', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+      await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      const cart = await testPrisma.cart.findFirst({
+        where: { userId: user.id },
+      });
+      expect(cart!.status).toBe('ORDERED');
+    });
+  });
+
+  describe('trackOrder', () => {
+    it('should return order details', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 2 });
+      const preview = await previewOrder(user.id);
+      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      const tracked = await trackOrder(user.id, placed.orderId);
+
+      expect(tracked.orderId).toBe(placed.orderId);
+      expect(tracked.status).toBe('PLACED');
+      expect(tracked.total).toBe(600);
+      expect(tracked.items).toHaveLength(1);
+      expect(tracked.items[0].quantity).toBe(2);
+      expect(tracked.restaurant).toBeDefined();
+    });
+
+    it('should reject tracking another user order', async () => {
+      const otherUser = await createTestUserWithProfile({ 
+        email: 'trackother@example.com',
+        diet: 'VEG',
+        address: 'Other',
+        lat: 12.9,
+        lng: 77.5,
+      });
+
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      await expect(trackOrder(otherUser.id, placed.orderId)).rejects.toThrow('Access denied');
+    });
+
+    it('should reject non-existent order', async () => {
+      await expect(trackOrder(user.id, '00000000-0000-0000-0000-000000000000'))
+        .rejects.toThrow('Order not found');
+    });
+  });
+
+  describe('cancelOrder', () => {
+    it('should cancel order in PLACED state', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      const result = await cancelOrder(user.id, placed.orderId);
+      expect(result.status).toBe('CANCELLED');
+
+      const order = await testPrisma.order.findUnique({ where: { id: placed.orderId } });
+      expect(order!.status).toBe('CANCELLED');
+    });
+
+    it('should cancel order in ACCEPTED state', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      // Manually set to ACCEPTED
+      await testPrisma.order.update({
+        where: { id: placed.orderId },
+        data: { status: 'ACCEPTED' },
+      });
+
+      const result = await cancelOrder(user.id, placed.orderId);
+      expect(result.status).toBe('CANCELLED');
+    });
+
+    it('should reject cancellation in PREPARING state', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      await testPrisma.order.update({
+        where: { id: placed.orderId },
+        data: { status: 'PREPARING' },
+      });
+
+      await expect(cancelOrder(user.id, placed.orderId))
+        .rejects.toThrow('Cannot cancel order in PREPARING state');
+    });
+
+    it('should reject cancellation by another user', async () => {
+      const otherUser = await createTestUserWithProfile({ 
+        email: 'cancelother@example.com',
+        diet: 'VEG',
+        address: 'Other',
+        lat: 12.9,
+        lng: 77.5,
+      });
+
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+      const preview = await previewOrder(user.id);
+      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+
+      await expect(cancelOrder(otherUser.id, placed.orderId)).rejects.toThrow('Access denied');
+    });
+  });
+});

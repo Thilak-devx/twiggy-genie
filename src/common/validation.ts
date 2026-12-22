@@ -1,0 +1,241 @@
+/**
+ * Zod validation schemas for all API inputs
+ * Runtime validation matching TypeScript types
+ */
+
+import { z } from 'zod';
+
+// ============================================
+// ENUM SCHEMAS (matching Prisma enums)
+// ============================================
+
+export const DietSchema = z.enum(['VEG', 'NONVEG', 'JAIN']);
+export type Diet = z.infer<typeof DietSchema>;
+
+export const AllergenSchema = z.enum([
+  'DAIRY', 'EGG', 'GLUTEN', 'PEANUT', 'SHELLFISH', 'SOY', 'TREE_NUT'
+]);
+export type Allergen = z.infer<typeof AllergenSchema>;
+
+export const OrderStatusSchema = z.enum([
+  'PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERED', 'CANCELLED'
+]);
+export type OrderStatus = z.infer<typeof OrderStatusSchema>;
+
+export const CartStatusSchema = z.enum(['ACTIVE', 'PREVIEWED', 'ORDERED', 'ABANDONED']);
+export type CartStatus = z.infer<typeof CartStatusSchema>;
+
+export const ConfirmationStatusSchema = z.enum(['PENDING', 'CONFIRMED', 'EXPIRED', 'USED']);
+export type ConfirmationStatus = z.infer<typeof ConfirmationStatusSchema>;
+
+// ============================================
+// AUTH SCHEMAS
+// ============================================
+
+export const RegisterSchema = z.object({
+  email: z.string().email('Invalid email format'),
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+  // Profile fields (optional at registration, required for ordering)
+  address: z.string().min(5, 'Address too short').optional(),
+  lat: z.number().min(-90).max(90).optional(),
+  lng: z.number().min(-180).max(180).optional(),
+  diet: DietSchema.optional(),
+  allergens: z.array(AllergenSchema).default([]).optional(),
+  defaultBudget: z.number().int().positive().max(100000).optional(),
+});
+
+export const LoginSchema = z.object({
+  email: z.string().email('Invalid email format'),
+  password: z.string().min(1, 'Password required'),
+});
+
+export const AuthTokensSchema = z.object({
+  accessToken: z.string(),
+  refreshToken: z.string().optional(),
+});
+
+export type RegisterInput = z.infer<typeof RegisterSchema>;
+export type LoginInput = z.infer<typeof LoginSchema>;
+
+// ============================================
+// PROFILE SCHEMAS
+// ============================================
+
+export const ProfileCreateSchema = z.object({
+  address: z.string().min(5, 'Address too short'),
+  lat: z.number().min(-90).max(90),
+  lng: z.number().min(-180).max(180),
+  diet: DietSchema.default('VEG'),
+  allergens: z.array(AllergenSchema).default([]),
+  defaultBudget: z.number().int().positive().max(100000).optional(),
+});
+
+export const ProfileUpdateSchema = ProfileCreateSchema.partial();
+
+export type ProfileCreateInput = z.infer<typeof ProfileCreateSchema>;
+export type ProfileUpdateInput = z.infer<typeof ProfileUpdateSchema>;
+
+// ============================================
+// RESTAURANT SEARCH SCHEMAS
+// ============================================
+
+export const RestaurantSearchSchema = z.object({
+  city: z.string().optional(),
+  cuisine: z.string().optional(),
+  priceBand: z.number().int().min(1).max(3).optional(),
+  isOpen: z.boolean().optional().default(true),
+  limit: z.number().int().positive().max(100).default(20).optional(),
+  offset: z.number().int().nonnegative().default(0).optional(),
+});
+
+export type RestaurantSearchInput = z.infer<typeof RestaurantSearchSchema>;
+
+// ============================================
+// CART SCHEMAS
+// ============================================
+
+export const AddToCartSchema = z.object({
+  dishId: z.string().regex(/^D\d{4}$/, 'Invalid dish ID format'),
+  quantity: z.number().int().positive().max(100).default(1),
+});
+
+export const UpdateCartItemSchema = z.object({
+  dishId: z.string().regex(/^D\d{4}$/, 'Invalid dish ID format'),
+  quantity: z.number().int().nonnegative().max(100), // 0 = remove
+});
+
+export type AddToCartInput = z.infer<typeof AddToCartSchema>;
+export type UpdateCartItemInput = z.infer<typeof UpdateCartItemSchema>;
+
+// ============================================
+// ORDER SCHEMAS
+// ============================================
+
+export const PreviewOrderSchema = z.object({
+  // Optional budget override for this specific order
+  budget: z.number().int().positive().max(100000).optional(),
+});
+
+export const PlaceOrderSchema = z.object({
+  confirmationId: z.string().uuid('Invalid confirmation ID format'),
+  // Set to true when user reconfirms a high-total order (>₹2000)
+  reconfirmed: z.boolean().optional(),
+});
+
+export type PreviewOrderInput = z.infer<typeof PreviewOrderSchema>;
+export type PlaceOrderInput = z.infer<typeof PlaceOrderSchema>;
+
+// ============================================
+// MCP TOOL SCHEMAS (matching architecture.md exactly)
+// ============================================
+
+export const McpSearchRestaurantsSchema = z.object({
+  city: z.string().optional(),
+  cuisine: z.string().optional(),
+  price_band: z.number().int().min(1).max(3).optional(),
+  is_open: z.boolean().optional(),
+});
+
+export const McpGetMenuSchema = z.object({
+  restaurant_id: z.string().regex(/^R\d{3}$/, 'Invalid restaurant ID format'),
+});
+
+export const McpAddToCartSchema = z.object({
+  dish_id: z.string().regex(/^D\d{4}$/, 'Invalid dish ID format'),
+  quantity: z.number().int().positive().max(100).default(1),
+});
+
+export const McpViewCartSchema = z.object({});
+
+export const McpPreviewOrderSchema = z.object({});
+
+export const McpPlaceOrderSchema = z.object({
+  confirmation_id: z.string().uuid('Invalid confirmation ID format'),
+});
+
+export const McpTrackOrderSchema = z.object({
+  order_id: z.string().uuid('Invalid order ID format'),
+});
+
+export const McpCancelOrderSchema = z.object({
+  order_id: z.string().uuid('Invalid order ID format'),
+});
+
+export type McpSearchRestaurantsInput = z.infer<typeof McpSearchRestaurantsSchema>;
+export type McpGetMenuInput = z.infer<typeof McpGetMenuSchema>;
+export type McpAddToCartInput = z.infer<typeof McpAddToCartSchema>;
+export type McpViewCartInput = z.infer<typeof McpViewCartSchema>;
+export type McpPreviewOrderInput = z.infer<typeof McpPreviewOrderSchema>;
+export type McpPlaceOrderInput = z.infer<typeof McpPlaceOrderSchema>;
+export type McpTrackOrderInput = z.infer<typeof McpTrackOrderSchema>;
+export type McpCancelOrderInput = z.infer<typeof McpCancelOrderSchema>;
+
+// ============================================
+// RESPONSE SCHEMAS
+// ============================================
+
+export const RestaurantSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  city: z.string(),
+  cuisine: z.string(),
+  price_band: z.number(),
+  rating: z.number(),
+  display_description: z.string(),
+});
+
+export const DishSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  veg_type: z.string(),
+  jain_friendly: z.boolean(),
+  spice_level: z.number(),
+  allergens: z.array(AllergenSchema),
+  price: z.number(),
+  prep_minutes: z.number(),
+  rating: z.number(),
+});
+
+export const CartItemSchema = z.object({
+  dish_id: z.string(),
+  dish_name: z.string(),
+  quantity: z.number(),
+  price: z.number(),
+  line_total: z.number(),
+});
+
+export const CartSchema = z.object({
+  cart_id: z.string(),
+  restaurant_id: z.string().nullable(),
+  items: z.array(CartItemSchema),
+  total: z.number(),
+});
+
+export const ConfirmationSchema = z.object({
+  confirmation_id: z.string(),
+  total: z.number(),
+  eta_minutes: z.number(),
+  requires_reconfirmation: z.boolean(),
+  expires_at: z.string().datetime(),
+});
+
+export const OrderSchema = z.object({
+  order_id: z.string(),
+  status: OrderStatusSchema,
+  total: z.number(),
+  eta_minutes: z.number(),
+  items: z.array(CartItemSchema),
+});
+
+// ============================================
+// VALIDATION HELPER
+// ============================================
+
+export function validate<T>(schema: z.ZodSchema<T>, data: unknown): T {
+  const result = schema.safeParse(data);
+  if (!result.success) {
+    const errors = result.error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join('; ');
+    throw new Error(`Validation failed: ${errors}`);
+  }
+  return result.data;
+}

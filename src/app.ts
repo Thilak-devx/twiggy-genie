@@ -1,0 +1,81 @@
+/**
+ * Main Fastify Application
+ * Registers all routes and plugins
+ */
+
+import Fastify from 'fastify';
+import { authRoutes } from './auth/routes';
+import { cartRoutes } from './carts/routes';
+import { orderRoutes } from './orders/routes';
+import { restaurantRoutes } from './restaurants/routes';
+import { Errors, isAppError } from './common/errors';
+import cookie from '@fastify/cookie';
+
+export async function buildApp() {
+  const app = Fastify({
+    logger: {
+      level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
+    },
+  });
+
+  // Register plugins
+  await app.register(cookie, {
+    secret: process.env.JWT_SECRET || 'dev-cookie-secret-change-in-production',
+    parseOptions: {},
+  });
+
+  // Global error handler
+  app.setErrorHandler((error, request, reply) => {
+    // Log error
+    request.log.error(error, 'Request error');
+
+    // Handle known AppErrors
+    if (isAppError(error)) {
+      return reply.code(error.statusCode).send(error.toJSON());
+    }
+
+    // Handle Zod validation errors
+    if (error.name === 'ZodError') {
+      const messages = error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join('; ');
+      return reply.code(400).send({
+        code: 'VALIDATION_ERROR',
+        message: messages,
+      });
+    }
+
+    // Handle Prisma errors
+    if (error.name === 'PrismaClientKnownRequestError') {
+      // P2002: Unique constraint violation
+      if ((error as any).code === 'P2002') {
+        return reply.code(409).send({
+          code: 'VALIDATION_ERROR',
+          message: 'Resource already exists',
+        });
+      }
+      // P2003: Foreign key constraint violation
+      if ((error as any).code === 'P2003') {
+        return reply.code(409).send({
+          code: 'VALIDATION_ERROR',
+          message: 'Referenced resource does not exist',
+        });
+      }
+    }
+
+    // Default internal error
+    return reply.code(500).send({
+      code: 'INTERNAL_ERROR',
+      message: process.env.NODE_ENV === 'production' ? 'Internal server error' : error.message,
+    });
+  });
+
+  // Health check
+  app.get('/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }));
+
+  // Register routes
+  await app.register(authRoutes, { prefix: '/api' });
+  await app.register(restaurantRoutes, { prefix: '/api' });
+  await app.register(cartRoutes, { prefix: '/api' });
+  await app.register(orderRoutes, { prefix: '/api' });
+
+  return app;
+}

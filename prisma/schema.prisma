@@ -1,0 +1,160 @@
+// Prisma Schema for Twiggy Genie (SQLite-compatible for dev/test)
+// Preserves original dataset IDs: Restaurants R001-R120, Dishes D0001-D3000
+// For production PostgreSQL, use native arrays/enums instead of JSON/String
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// MODELS (SQLite-compatible)
+// ============================================
+
+model User {
+  id            String    @id @default(uuid())
+  email         String    @unique
+  passwordHash  String
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  profile       Profile?
+  carts         Cart[]
+  orders        Order[]
+  confirmations Confirmation[]
+
+  @@map("users")
+}
+
+model Profile {
+  id             String     @id @default(uuid())
+  userId         String     @unique
+  user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  address        String
+  lat            Float
+  lng            Float
+  diet           String     @default("VEG") // VEG | NONVEG | JAIN
+  allergens      String     @default("[]")  // JSON array
+  defaultBudget  Int?
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  @@map("profiles")
+}
+
+model Restaurant {
+  id            String   @id // R001-R120
+  name          String
+  city          String
+  cuisine       String
+  description   String
+  lat           Float
+  lng           Float
+  rating        Float
+  openHours     String   @map("open_hours")
+  isOpen        Boolean  @default(true) @map("is_open")
+  priceBand     Int      @map("price_band")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  dishes        Dish[]
+  carts         Cart[]
+
+  @@index([city])
+  @@index([isOpen])
+  @@map("restaurants")
+}
+
+model Dish {
+  id            String     @id // D0001-D3000
+  restaurantId  String     @map("restaurant_id")
+  restaurant    Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  name          String
+  vegType       String     @map("veg_type") @default("VEG") // VEG | NONVEG | EGG
+  jainFriendly  Boolean    @default(false) @map("jain_friendly")
+  spiceLevel    Int        @map("spice_level")
+  allergens     String     @default("[]")  // JSON array
+  price         Int
+  prepMinutes   Int        @map("prep_minutes")
+  rating        Float
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  cartItems     CartItem[]
+
+  @@index([restaurantId])
+  @@map("dishes")
+}
+
+model Cart {
+  id            String       @id @default(uuid())
+  userId        String       @map("user_id")
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurantId  String?      @map("restaurant_id")
+  restaurant    Restaurant?  @relation(fields: [restaurantId], references: [id], onDelete: SetNull)
+  status        String       @default("ACTIVE") // ACTIVE | PREVIEWED | ORDERED | ABANDONED
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  items         CartItem[]
+  confirmations Confirmation[]
+  orders        Order[]
+
+  @@index([userId, status])
+  @@map("carts")
+}
+
+model CartItem {
+  id        String @id @default(uuid())
+  cartId    String @map("cart_id")
+  cart      Cart   @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  dishId    String @map("dish_id")
+  dish      Dish   @relation(fields: [dishId], references: [id], onDelete: Cascade)
+  quantity  Int    @default(1)
+
+  @@unique([cartId, dishId])
+  @@map("cart_items")
+}
+
+model Confirmation {
+  id                     String   @id @default(uuid())
+  cartId                 String   @map("cart_id")
+  cart                   Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  userId                 String   @map("user_id")
+  user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  total                  Int
+  expiresAt              DateTime @map("expires_at")
+  requiresReconfirmation Boolean  @default(false) @map("requires_reconfirmation")
+  status                 String   @default("PENDING") // PENDING | CONFIRMED | EXPIRED | USED
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt
+
+  order                  Order?
+
+  @@index([userId, status])
+  @@index([expiresAt])
+  @@map("confirmations")
+}
+
+model Order {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cartId          String   @map("cart_id")
+  cart            Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  confirmationId  String   @unique @map("confirmation_id")
+  confirmation    Confirmation @relation(fields: [confirmationId], references: [id], onDelete: Cascade)
+  status          String   @default("PLACED") // PLACED | ACCEPTED | PREPARING | OUT_FOR_DELIVERY | DELIVERED | CANCELLED
+  total           Int
+  etaMinutes      Int      @map("eta_minutes")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([userId])
+  @@index([status])
+  @@map("orders")
+}
