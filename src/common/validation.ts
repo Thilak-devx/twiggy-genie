@@ -105,7 +105,9 @@ export const UpdateCartItemSchema = z.object({
 });
 
 export type AddToCartInput = z.infer<typeof AddToCartSchema>;
+export type AddToCartOutput = z.output<typeof AddToCartSchema>;
 export type UpdateCartItemInput = z.infer<typeof UpdateCartItemSchema>;
+export type UpdateCartItemOutput = z.output<typeof UpdateCartItemSchema>;
 
 // ============================================
 // ORDER SCHEMAS
@@ -231,7 +233,7 @@ export const OrderSchema = z.object({
 // VALIDATION HELPER
 // ============================================
 
-export function validate<T>(schema: z.ZodSchema<T>, data: unknown): T {
+export function validate<T extends z.ZodTypeAny>(schema: T, data: unknown): z.output<T> {
   const result = schema.safeParse(data);
   if (!result.success) {
     const errors = result.error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join('; ');

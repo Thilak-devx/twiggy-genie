@@ -11,6 +11,7 @@ import { restaurantRoutes } from './restaurants/routes';
 import { Errors, isAppError } from './common/errors';
 import cookie from '@fastify/cookie';
 import { startLifecycleSimulator, stopLifecycleSimulator } from './simulator/lifecycle';
+import { registerMcpRoutes } from './mcp/server';
 
 export async function buildApp() {
   const app = Fastify({
@@ -26,7 +27,7 @@ export async function buildApp() {
   });
 
   // Global error handler
-  app.setErrorHandler((error, request, reply) => {
+  app.setErrorHandler((error: Error, request, reply) => {
     // Log error
     request.log.error(error, 'Request error');
 
@@ -37,7 +38,8 @@ export async function buildApp() {
 
     // Handle Zod validation errors
     if (error.name === 'ZodError') {
-      const messages = error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join('; ');
+      const zodError = error as import('zod').ZodError;
+      const messages = zodError.errors.map(e => `${e.path.join('.')}: ${e.message}`).join('; ');
       return reply.code(400).send({
         code: 'VALIDATION_ERROR',
         message: messages,
@@ -83,6 +85,9 @@ export async function buildApp() {
   await app.register(restaurantRoutes, { prefix: '/api' });
   await app.register(cartRoutes, { prefix: '/api' });
   await app.register(orderRoutes, { prefix: '/api' });
+
+  // Register MCP routes (no prefix - exact /mcp endpoint)
+  await registerMcpRoutes(app);
 
   // Graceful shutdown
   const shutdown = async () => {

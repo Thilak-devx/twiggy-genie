@@ -7,7 +7,7 @@ import bcrypt from 'bcryptjs';
 import { SignJWT, jwtVerify, JWTPayload } from 'jose';
 import prisma from '../common/prisma';
 import { Errors, AppError } from '../common/errors';
-import { RegisterInput, LoginInput, ProfileCreateInput, RegisterSchema, LoginSchema } from '../common/validation';
+import { RegisterInput, LoginInput, ProfileCreateInput, ProfileUpdateInput, RegisterSchema, LoginSchema, Allergen } from '../common/validation';
 import { stringifyAllergens } from '../common/db';
 import { validate } from '../common/validation';
 
@@ -95,7 +95,7 @@ export async function register(input: RegisterInput): Promise<AuthResult> {
           lat: validatedInput.lat ?? 0,
           lng: validatedInput.lng ?? 0,
           diet: validatedInput.diet ?? 'VEG',
-          allergens: stringifyAllergens((validatedInput.allergens as string[]) ?? []),
+          allergens: stringifyAllergens((validatedInput.allergens as Allergen[]) ?? []),
           defaultBudget: validatedInput.defaultBudget ?? null,
         },
       });
@@ -204,26 +204,30 @@ export async function getUserById(userId: string) {
 /**
  * Create or update profile for user
  */
-export async function upsertProfile(userId: string, input: ProfileCreateInput) {
+export async function upsertProfile(userId: string, input: ProfileUpdateInput) {
+  // For create, we need required fields; for update, only provided fields
+  const createData: any = {
+    userId,
+    address: input.address,
+    lat: input.lat,
+    lng: input.lng,
+    diet: input.diet ?? 'VEG',
+    allergens: stringifyAllergens((input.allergens as Allergen[]) ?? []),
+    defaultBudget: input.defaultBudget ?? null,
+  };
+
+  const updateData: any = {};
+  if (input.address !== undefined) updateData.address = input.address;
+  if (input.lat !== undefined) updateData.lat = input.lat;
+  if (input.lng !== undefined) updateData.lng = input.lng;
+  if (input.diet !== undefined) updateData.diet = input.diet;
+  if (input.allergens !== undefined) updateData.allergens = stringifyAllergens(input.allergens as Allergen[]);
+  if (input.defaultBudget !== undefined) updateData.defaultBudget = input.defaultBudget;
+
   return prisma.profile.upsert({
     where: { userId },
-    create: {
-      userId,
-      address: input.address,
-      lat: input.lat,
-      lng: input.lng,
-      diet: input.diet ?? 'VEG',
-      allergens: stringifyAllergens((input.allergens as string[]) ?? []),
-      defaultBudget: input.defaultBudget ?? null,
-    },
-    update: {
-      address: input.address,
-      lat: input.lat,
-      lng: input.lng,
-      diet: input.diet,
-      allergens: input.allergens !== undefined ? stringifyAllergens(input.allergens as string[]) : undefined,
-      defaultBudget: input.defaultBudget,
-    },
+    create: createData,
+    update: updateData,
   });
 }
 

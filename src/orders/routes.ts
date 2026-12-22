@@ -11,6 +11,7 @@ import { previewOrder, placeOrder, trackOrder, cancelOrder } from './service';
 import { PreviewOrderSchema, PlaceOrderSchema } from '../common/validation';
 import { validate } from '../common/validation';
 import { Errors } from '../common/errors';
+import { verifyAccessToken } from '../auth/service';
 
 export async function orderRoutes(app: FastifyInstance) {
   // Auth middleware
@@ -24,8 +25,7 @@ export async function orderRoutes(app: FastifyInstance) {
 
   // Preview order
   app.post('/orders/preview', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const input = validate(PreviewOrderSchema, request.body);
     const result = await previewOrder(payload.userId, input);
@@ -34,8 +34,7 @@ export async function orderRoutes(app: FastifyInstance) {
 
   // Place order
   app.post('/orders/place', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const input = validate(PlaceOrderSchema, request.body);
     const result = await placeOrder(payload.userId, input);
@@ -44,8 +43,7 @@ export async function orderRoutes(app: FastifyInstance) {
 
   // Track order
   app.get('/orders/:orderId', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const { orderId } = request.params as { orderId: string };
     const result = await trackOrder(payload.userId, orderId);
@@ -54,8 +52,7 @@ export async function orderRoutes(app: FastifyInstance) {
 
   // Cancel order
   app.post('/orders/:orderId/cancel', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const { orderId } = request.params as { orderId: string };
     const result = await cancelOrder(payload.userId, orderId);

@@ -40,10 +40,12 @@ export function resetPrismaClient(): void {
 }
 
 // Default export for backward compatibility
-export const prisma = new Proxy({} as PrismaClient, {
-  get(target, prop) {
-    return getPrismaClient()[prop];
+const prismaProxy = new Proxy({} as PrismaClient, {
+  get(_target, prop: string | symbol) {
+    const client = getPrismaClient();
+    return (client as any)[prop];
   },
 });
 
+export const prisma = prismaProxy as PrismaClient;
 export default prisma;

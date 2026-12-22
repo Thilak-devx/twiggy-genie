@@ -1,7 +1,7 @@
 # Architecture (Phase 0 — Final)
 
 **Status:** Approved for implementation  
-**Last updated:** 2026-12-22 (after Phase 0 security audit)
+**Last updated:** 2026-12-23 (after Phase 3 MCP Server implementation)
 
 ---
 
@@ -54,25 +54,29 @@ Single internal module (`commerce.ts`) exposing typed operations:
 
 ---
 
-## Remote MCP Server (M3)
+## Remote MCP Server (M3) — IMPLEMENTED
 
-- **Endpoint:** `POST /mcp` (Streamable HTTP)
-- **Authentication:** `Authorization: Bearer <token>` → middleware extracts `user_id`. Every tool call validated.
+- **Endpoint:** `POST /mcp` (Streamable HTTP via `@modelcontextprotocol/sdk/server/streamableHttp`)
+- **Authentication:** `Authorization: Bearer <token>` → middleware extracts `user_id` via `verifyAccessToken`. Every tool call validated.
 - **Protocol:** JSON-RPC 2.0 over HTTP. `initialize`, `tools/list`, `tools/call`.
 - **Eight required tools** (1:1 with commerce operations):
 
 | Tool | Input schema | Output schema |
 |------|--------------|---------------|
-| `search_restaurants` | `{city?, cuisine?, price_band?, is_open?}` | `{restaurants: [{id, name, city, cuisine, price_band, rating, display_description}]}` |
-| `get_menu` | `{restaurant_id}` | `{dishes: [{id, name, veg_type, jain_friendly, spice_level, allergens, price, prep_minutes, rating}]}` |
-| `add_to_cart` | `{dish_id, quantity}` | `{cart_id, items: [...], total}` or `{error: {code, message, details}}` |
+| `search_restaurants` | `{city?, cuisine?, price_band?, is_open?, limit?, offset?}` | `{restaurants: [{id, name, city, cuisine, price_band, rating, display_description}], total, limit, offset}` |
+| `get_menu` | `{restaurant_id: R###}` | `{restaurant: {id, name, city, cuisine, isOpen}, dishes: [{id, name, veg_type, jain_friendly, spice_level, allergens[], price, prep_minutes, rating}]}` |
+| `add_to_cart` | `{dish_id: D####, quantity?}` | `{cart_id, items: [{dish_id, dish_name, quantity, price, line_total}], total, restaurant_id}` or `{error: {code, message, details}}` |
 | `view_cart` | `{}` | `{cart_id, items: [...], total, restaurant_id}` |
-| `preview_order` | `{}` | `{confirmation_id, total, eta_minutes, requires_reconfirmation, expires_at}` |
-| `place_order` | `{confirmation_id}` | `{order_id, status, total, eta_minutes}` |
-| `track_order` | `{order_id}` | `{order_id, status, eta_minutes, items: [...]}` |
-| `cancel_order` | `{order_id}` | `{order_id, status}` |
+| `preview_order` | `{budget?}` | `{confirmation_id (UUID), total, eta_minutes, requires_reconfirmation, expires_at (ISO8601)}` |
+| `place_order` | `{confirmation_id (UUID), reconfirmed?}` | `{order_id (UUID), status, total, eta_minutes}` |
+| `track_order` | `{order_id (UUID)}` | `{order_id, status, eta_minutes, total, items: [...], restaurant, created_at}` |
+| `cancel_order` | `{order_id (UUID)}` | `{order_id, status}` |
 
-- **Error convention:** `{code: string, message: string, details?: object}`. Codes: `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED`, `RESTAURANT_CLOSED`, `INVALID_CONFIRMATION`, `CONFIRMATION_EXPIRED`, `RECONFIRMATION_REQUIRED`, `UNAUTHORIZED`, `NOT_FOUND`, `INVALID_STATE`.
+- **Error convention:** `{code: string, message: string, details?: object}`. Codes: `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED`, `RESTAURANT_CLOSED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_NOT_FOUND`, `RECONFIRMATION_REQUIRED`, `UNAUTHORIZED`, `ORDER_NOT_FOUND`, `INVALID_STATE`, `VALIDATION_ERROR`, `METHOD_NOT_FOUND`, `INTERNAL_ERROR`.
+- **Transport:** Streamable HTTP via `@modelcontextprotocol/sdk/server/streamableHttp` with `sessionIdGenerator: () => crypto.randomUUID()`.
+- **Body parsing:** Disabled for `/mcp` via `config: { body: { parse: false } }` + custom content type parser to preserve raw request for transport.
+- **Session management:** `sessionIdGenerator: () => crypto.randomUUID()`.
+- **Cleanup:** `onClose` hook closes transport and server.
 
 ---
 
@@ -111,6 +115,7 @@ Single internal module (`commerce.ts`) exposing typed operations:
 - **Metrics per intent:** Task success (bool), constraint violations (count + types), tool calls (count), latency (ms), provider cost (USD).
 - **Aggregated report:** JSON + Markdown with pass rate, violation breakdown, avg calls, p95 latency, total cost.
 - **Real MCP client verification:** Independent script calls `/mcp` with bearer tokens, exercises all 8 tools.
+- **MCP client test status:** Core 175 tests pass; Streamable HTTP transport integration tests blocked by Fastify body parsing conflict — documented for future resolution.
 
 ---
 

@@ -36,8 +36,9 @@ export interface DishSummary {
  * Note: SQLite doesn't support `mode: 'insensitive'`, so we use exact matching
  * The dataset uses consistent casing (e.g., "Bengaluru", "South Indian")
  */
-export async function searchRestaurants(filters: RestaurantSearchInput) {
-  const { city, cuisine, priceBand, isOpen = true, limit = 20, offset = 0 } = filters;
+export async function searchRestaurants(filters: { city?: string; cuisine?: string; priceBand?: number; isOpen?: boolean; limit?: number; offset?: number }): Promise<{ restaurants: any[]; total: number; limit: number; offset: number }> {
+  const { city, cuisine, priceBand, isOpen, limit = 20, offset = 0 } = filters;
+  const isOpenFilter = isOpen ?? true;
 
   const where: any = {};
 
@@ -50,9 +51,7 @@ export async function searchRestaurants(filters: RestaurantSearchInput) {
   if (priceBand) {
     where.priceBand = priceBand;
   }
-  if (isOpen !== undefined) {
-    where.isOpen = isOpen;
-  }
+  where.isOpen = isOpenFilter;
 
   const [restaurants, total] = await Promise.all([
     prisma.restaurant.findMany({

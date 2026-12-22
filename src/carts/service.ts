@@ -6,7 +6,7 @@
 
 import prisma from '../common/prisma';
 import { Errors } from '../common/errors';
-import { AddToCartInput, UpdateCartItemInput } from '../common/validation';
+import { AddToCartOutput, UpdateCartItemOutput } from '../common/validation';
 import { parseAllergens, parseDiet, parseVegType, stringifyAllergens, checkDietCompatibility, checkAllergenConflict, Diet, Allergen, VegType } from '../common/db';
 
 export interface CartItemData {
@@ -113,7 +113,7 @@ export async function getCart(userId: string, cartId: string): Promise<CartData>
 /**
  * Add item to cart with full guardrail validation
  */
-export async function addToCart(userId: string, input: AddToCartInput): Promise<CartData> {
+export async function addToCart(userId: string, input: AddToCartOutput): Promise<CartData> {
   const { dishId, quantity } = input;
 
   // Get dish with restaurant
@@ -207,7 +207,7 @@ export async function addToCart(userId: string, input: AddToCartInput): Promise<
 /**
  * Update cart item quantity (0 = remove)
  */
-export async function updateCartItem(userId: string, input: UpdateCartItemInput): Promise<CartData> {
+export async function updateCartItem(userId: string, input: UpdateCartItemOutput): Promise<CartData> {
   const { dishId, quantity } = input;
 
   const cart = await getOrCreateActiveCart(userId);

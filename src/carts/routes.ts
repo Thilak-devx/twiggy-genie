@@ -12,6 +12,8 @@ import { getOrCreateActiveCart, getCart, addToCart, updateCartItem, removeFromCa
 import { AddToCartSchema, UpdateCartItemSchema } from '../common/validation';
 import { validate } from '../common/validation';
 import { Errors } from '../common/errors';
+import { verifyAccessToken } from '../auth/service';
+import { UpdateCartItemInput } from '../common/validation';
 
 export async function cartRoutes(app: FastifyInstance) {
   // Auth middleware for all cart routes
@@ -25,8 +27,7 @@ export async function cartRoutes(app: FastifyInstance) {
 
   // Get active cart
   app.get('/cart', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const cart = await getOrCreateActiveCart(payload.userId);
     return reply.send({ cart });
@@ -34,8 +35,7 @@ export async function cartRoutes(app: FastifyInstance) {
 
   // Add item to cart
   app.post('/cart/items', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const input = validate(AddToCartSchema, request.body);
     const cart = await addToCart(payload.userId, input);
@@ -44,19 +44,20 @@ export async function cartRoutes(app: FastifyInstance) {
 
   // Update item quantity
   app.patch('/cart/items/:dishId', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const { dishId } = request.params as { dishId: string };
-    const input = validate(UpdateCartItemSchema, { ...request.body, dishId });
+    const body = request.body as { quantity?: number };
+    const quantity = body.quantity ?? 0;
+    const inputData: { dishId: string; quantity: number } = { dishId, quantity };
+    const input = validate(UpdateCartItemSchema, inputData);
     const cart = await updateCartItem(payload.userId, input);
     return reply.send({ cart });
   });
 
   // Remove item from cart
   app.delete('/cart/items/:dishId', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const { dishId } = request.params as { dishId: string };
     const cart = await removeFromCart(payload.userId, dishId);
@@ -65,8 +66,7 @@ export async function cartRoutes(app: FastifyInstance) {
 
   // Clear cart
   app.delete('/cart', async (request, reply) => {
-    const token = request.user.token;
-    const { verifyAccessToken } = await import('../auth/service');
+    const token = request.user!.token;
     const payload = await verifyAccessToken(token);
     const cart = await clearCart(payload.userId);
     return reply.send({ cart });

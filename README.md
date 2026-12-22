@@ -15,7 +15,7 @@ Twiggy Genie is a conversational AI agent that helps users order food through na
 - **Order Flow**: Preview → Confirmation → Place → Track → Cancel
 - **Guardrails**: Allergen, diet, budget, confirmation, reconfirmation (>₹2000), restaurant closed
 - **Prompt Injection Defense**: Restaurant descriptions treated as opaque display strings
-- **MCP Server**: 8 tools exposed via Streamable HTTP at `/mcp`
+- **MCP Server**: 8 tools exposed via Streamable HTTP at `/mcp` with Bearer auth
 
 ## Quick Start
 

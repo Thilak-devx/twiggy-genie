@@ -30,9 +30,10 @@ class LifecycleSimulator {
   private isRunning = false;
 
   constructor(config?: Partial<LifecycleConfig>) {
+    const stages = config?.stages ?? LIFECYCLE_STAGES;
     this.config = {
       intervalMs: config?.intervalMs ?? LIFECYCLE_INTERVAL_MS,
-      stages: config?.stages ?? SIMULATOR_STAGES,
+      stages: stages as OrderStatus[],
     };
   }
 
@@ -202,7 +203,7 @@ let simulatorInstance: LifecycleSimulator | null = null;
 /**
  * Get or create the lifecycle simulator singleton
  */
-export function getLifecycleSimulator(config?: Partial<{ intervalMs: number; stages: string[] }>): LifecycleSimulator {
+export function getLifecycleSimulator(config?: Partial<LifecycleConfig>): LifecycleSimulator {
   if (!simulatorInstance) {
     simulatorInstance = new LifecycleSimulator(config);
   }
@@ -212,7 +213,7 @@ export function getLifecycleSimulator(config?: Partial<{ intervalMs: number; sta
 /**
  * Start the lifecycle simulator (convenience function)
  */
-export function startLifecycleSimulator(config?: Partial<{ intervalMs: number; stages: string[] }>): LifecycleSimulator {
+export function startLifecycleSimulator(config?: Partial<LifecycleConfig>): LifecycleSimulator {
   const simulator = getLifecycleSimulator(config);
   simulator.start();
   return simulator;
