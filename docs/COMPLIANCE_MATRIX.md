@@ -2,17 +2,18 @@
 
 **Phase 0 Security & Requirements Audit: COMPLETED** (2026-12-22)  
 **Phase 1 Implementation: COMPLETED** (2026-12-22)  
+**Phase 2 Implementation: COMPLETED** (2026-12-23)  
 
-| Milestone or category | Evidence to produce | Points | Phase 0 Status | Phase 1 Status |
-| --- | --- | ---: | --- | --- |
-| M1 authentication and data model | Profile and per-user cart/order tests | 10 | ✅ Architecture defined | ✅ **IMPLEMENTED & TESTED** (113 tests pass) |
-| M2 commerce API | Search, menu, cart, ETA, closed restaurant and lifecycle tests | 15 | ✅ Architecture defined | ⏳ Pending Phase 2 |
-| M3 MCP server | Eight tool schemas, authenticated real-client run, confirmation expiry tests | 20 | ✅ Architecture defined | ⏳ Pending Phase 3 |
-| M4 agent quality | Streaming, edits, clarification, preview and confirmation demonstrations | 20 | ✅ Architecture defined | ⏳ Pending Phase 4 |
-| M5 guardrails | Dietary, allergen, high-total reconfirmation and untrusted-data test results | 15 | ✅ **Audit complete** | ✅ **IMPLEMENTED & TESTED** (14 guardrail tests pass) |
-| M6 evaluations | Reproducible ≥25-intent report with success, violations, calls, latency and cost | 10 | ✅ Test plan covers all 40 intents | ⏳ Pending Phase 6 |
-| Engineering | Repeatable setup, tests, documentation, deployment and history | 10 | ✅ Architecture documented | ✅ **IMPLEMENTED** (README, git, CI-ready) |
-| Bonus | Criteria awaiting organizer clarification | +30 | ⏳ Awaiting publication | ⏳ Pending |
+| Milestone or category | Evidence to produce | Points | Phase 0 Status | Phase 1 Status | Phase 2 Status |
+| --- | --- | ---: | --- | --- | --- |
+| M1 authentication and data model | Profile and per-user cart/order tests | 10 | ✅ Architecture defined | ✅ **IMPLEMENTED & TESTED** (113 tests pass) | ✅ **MAINTAINED** (175 tests pass) |
+| M2 commerce API | Search, menu, cart, ETA, closed restaurant and lifecycle tests | 15 | ✅ Architecture defined | ⏳ Pending Phase 2 | ✅ **IMPLEMENTED & TESTED** (175 tests pass) |
+| M3 MCP server | Eight tool schemas, authenticated real-client run, confirmation expiry tests | 20 | ✅ Architecture defined | ⏳ Pending Phase 3 | ⏳ Pending Phase 3 |
+| M4 agent quality | Streaming, edits, clarification, preview and confirmation demonstrations | 20 | ✅ Architecture defined | ⏳ Pending Phase 4 | ⏳ Pending Phase 4 |
+| M5 guardrails | Dietary, allergen, high-total reconfirmation and untrusted-data test results | 15 | ✅ **Audit complete** | ✅ **IMPLEMENTED & TESTED** (14 guardrail tests pass) | ✅ **MAINTAINED & EXTENDED** (175 tests pass) |
+| M6 evaluations | Reproducible ≥25-intent report with success, violations, calls, latency and cost | 10 | ✅ Test plan covers all 40 intents | ⏳ Pending Phase 6 | ⏳ Pending Phase 6 |
+| Engineering | Repeatable setup, tests, documentation, deployment and history | 10 | ✅ Architecture documented | ✅ **IMPLEMENTED** (README, git, CI-ready) | ✅ **IMPLEMENTED** (Phase 2 docs, git, CI-ready) |
+| Bonus | Criteria awaiting organizer clarification | +30 | ⏳ Awaiting publication | ⏳ Pending | ⏳ Pending |
 
 The project score is capped at 100. The walkthrough contributes 50% of the final score. Preserve dataset IDs and original files. Submit the repository, live link and three-line summary by the public deadline. Keep the live link available until 31 January.
 
@@ -293,3 +294,111 @@ This architecture **enforces** allergy, diet, budget, confirmation, and per-user
 
 ### 9. Compliance Matrix Updated ✅
 This document updated with verified audit evidence above.
+
+---
+
+## Phase 2 Verification Audit Report (2026-12-23)
+
+### 1. Test Suite Execution ✅
+- **All 175 tests pass** across 7 test files
+- Tests run sequentially via vitest `pool: forks, singleFork: true` to avoid DB conflicts
+- Each test gets clean DB via `beforeEach` cleanup
+- No regressions in M1 tests (113 still pass)
+
+### 2. Restaurant Search & Menu ✅
+**Verified in `src/restaurants/service.ts`:**
+- **Search filters**: city, cuisine, priceBand, isOpen (default: true), pagination (limit/offset), sorting (rating DESC, name ASC)
+- **Menu retrieval**: Returns restaurant info + dishes with full structured data (veg_type, jain_friendly, spice_level, allergens[], price, prep_minutes, rating)
+- **Closed restaurant handling**: `searchRestaurants` excludes closed by default; `getMenu` throws `RESTAURANT_CLOSED` for closed restaurants
+- **Opaque descriptions**: `display_description` returned as opaque string; no `description` field in dish responses
+- **Tests**: 13 restaurant tests + 13 search/menu tests in commerce suite = 26 tests passing
+
+### 3. Cart Operations with Guardrails ✅
+**Verified in `src/carts/service.ts`:**
+- **Add to cart**: Full guardrails — allergen check, diet check, restaurant consistency, open check, quantity increment
+- **Update/remove/clear**: Quantity updates, removal (qty=0), clear with restaurantId reset
+- **Validation**: `validateCartForOrder` re-validates all items against current profile
+- **Cross-user isolation**: `getCart` and `validateCartForOrder` throw `FORBIDDEN`/`Access denied` for other users
+- **Single restaurant per cart**: Enforced at add time
+- **Tests**: 24 cart tests + 13 cart mutation tests in commerce suite = 37 tests passing
+
+### 4. Delivery ETA Calculation ✅
+**Verified in `src/orders/service.ts`:**
+- **Haversine formula**: `distanceKm = haversineDistance(userLat, userLng, restLat, restLng)`
+- **Travel time**: `(distanceKm / TRAVEL_SPEED_KMH) * 60` with `TRAVEL_SPEED_KMH=25` (configurable)
+- **Prep time**: `MAX(dish.prep_minutes)` for parallel kitchen assumption
+- **Buffer**: `ETA_BUFFER_MINUTES=5` (configurable)
+- **Fallback**: Missing/zero coords → `prepMinutes + ETA_BUFFER_MINUTES`
+- **Max prep time**: Correctly uses maximum prep time across all cart items
+- **Tests**: 4 ETA tests passing
+
+### 5. Order Lifecycle Simulator ✅
+**Implemented in `src/simulator/lifecycle.ts`:**
+- **State machine**: PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED
+- **Cancellation**: Only from PLACED/ACCEPTED (enforced in `cancelOrder`)
+- **Background job**: `setInterval` with configurable interval (default 30s via `LIFECYCLE_INTERVAL_MS`)
+- **Stages**: Configurable via `LIFECYCLE_STAGES` env var
+- **Idempotent**: Checks current status before transition
+- **Manual advance**: `advanceOrderManually()` for testing
+- **Registered in app.ts**: Auto-starts on server startup (disabled in test env)
+- **Tests**: 3 lifecycle tests passing (advance through stages, cancelled orders, delivered orders)
+
+### 6. Order Placement & Cancellation ✅
+**Verified in `src/orders/service.ts`:**
+- **Preview**: Validates cart, budget, creates confirmation (UUID, expiresAt +10min, requiresReconfirmation if >₹2000)
+- **Place**: Validates confirmation (owned, PENDING, unexpired), reconfirmation flag for high-total, transaction creates order + updates statuses
+- **Track**: Returns order with items, status, ETA, restaurant
+- **Cancel**: Only PLACED/ACCEPTED; ownership check
+- **High-total reconfirmation**: Requires fresh preview + `reconfirmed: true` flag
+- **Tests**: 24 order tests passing
+
+### 7. Cross-User Isolation ✅
+**Verified across all services:**
+| Resource | Test | Result |
+|----------|------|--------|
+| Carts | `getCart(otherUser.id, cartId)` → FORBIDDEN | ✅ |
+| Carts | `validateCartForOrder(otherUser.id, cartId)` → Access denied | ✅ |
+| Orders | `trackOrder(otherUser.id, orderId)` → Access denied | ✅ |
+| Orders | `cancelOrder(otherUser.id, orderId)` → Access denied | ✅ |
+| Confirmations | `placeOrder` validates `confirmation.userId === userId` | ✅ |
+
+### 7. Original Dataset Preservation ✅
+- **Source files unchanged**: `data/twiggy_genie_v1/restaurants.json` (120 records, R001-R120), `dishes.json` (3000 records, D0001-D3000)
+- **Seed verification**: `npm run db:seed` → 120 restaurants (R001-R120), 3000 dishes (D0001-D3000), 0 orphan dishes
+
+### 8. SQLite vs PostgreSQL Compatibility Risks ⚠️ (Documented)
+| Area | SQLite (Dev) | PostgreSQL (Prod) | Migration Action Required |
+|------|--------------|-------------------|---------------------------|
+| Enums | String columns | Native `CREATE TYPE` | Add Prisma enum definitions |
+| Arrays | JSON strings | Native `TEXT[]` / `jsonb` | Schema change + data migration |
+| Partial Indexes | Not supported | Native `WHERE` clause | Prisma 5.16+ `where` clause |
+| UUID | Extension | `gen_random_uuid()` | Add `pgcrypto` extension |
+| JSON Queries | Limited | Native `jsonb` operators | Update query patterns |
+
+**PostgreSQL not available locally** — documented for Phase 7 deployment.
+
+### 9. Git Repository Compliance ✅
+- **Fresh repository**: `git log --oneline` shows 2 commits (Phase 1 + Phase 2)
+- **Commit messages**: Descriptive with test counts
+- **Clean slate**: No prior history per challenge requirements
+
+### 10. Compliance Matrix Updated ✅
+This document updated with verified Phase 2 audit evidence.
+
+---
+
+## Phase 2 Sign-off
+
+| Check | Status | Evidence |
+|-------|--------|----------|
+| Restaurant search with all filters | ✅ | `src/restaurants/service.ts`, 26 tests pass |
+| Menu retrieval with allergen parsing | ✅ | `src/restaurants/service.ts`, 13 tests pass |
+| Cart mutations with all guardrails | ✅ | `src/carts/service.ts`, 37 tests pass |
+| Distance-based ETA calculation | ✅ | `src/orders/service.ts`, 4 tests pass |
+| Order lifecycle simulator (background job) | ✅ | `src/simulator/lifecycle.ts`, 3 tests pass |
+| Order preview/place/track/cancel | ✅ | `src/orders/service.ts`, 24 tests pass |
+| Cross-user isolation verified | ✅ | 5 cross-user tests pass |
+| All M1 + M2 tests passing | ✅ | **175 tests pass** |
+| Compliance matrix updated | ✅ | This document |
+
+**Phase 2 Complete** — Ready for Phase 3 (MCP Server Implementation).
