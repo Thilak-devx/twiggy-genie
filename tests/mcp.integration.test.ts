@@ -12,42 +12,42 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { FastifyInstance } from 'fastify';
 import * as fs from 'fs';
 import * as path from 'path';
-import { PrismaClient } from '@prisma/client';
+import { testPrisma } from './setup';
 
 // Seed test database with restaurant/dish data if empty
-async function seedTestData(prisma: PrismaClient) {
+async function seedTestData(prisma: typeof testPrisma) {
   const count = await prisma.restaurant.count();
   if (count > 0) return;
   const restaurantsPath = path.join(__dirname, '..', 'data', 'twiggy_genie_v1', 'restaurants.json');
   const dishesPath = path.join(__dirname, '..', 'data', 'twiggy_genie_v1', 'dishes.json');
   const restaurantsData = JSON.parse(fs.readFileSync(restaurantsPath, 'utf-8'));
   const dishesData = JSON.parse(fs.readFileSync(dishesPath, 'utf-8'));
-  for (const r of restaurantsData) {
-    await prisma.restaurant.create({
-      data: {
-        id: r.id, name: r.name, city: r.city, cuisine: r.cuisine,
-        description: r.description, lat: r.lat, lng: r.lng,
-        rating: r.rating, openHours: r.open_hours, isOpen: r.is_open,
-        priceBand: r.price_band,
-      },
-    });
-  }
+
+  await prisma.restaurant.createMany({
+    data: restaurantsData.map((r: any) => ({
+      id: r.id, name: r.name, city: r.city, cuisine: r.cuisine,
+      description: r.description, lat: r.lat, lng: r.lng,
+      rating: r.rating, openHours: r.open_hours, isOpen: r.is_open,
+      priceBand: r.price_band,
+    })),
+  });
+
   const ALLERGEN_LIST = ['dairy', 'egg', 'gluten', 'peanut', 'shellfish', 'soy', 'tree_nut'];
   const VEG_TYPE_MAP: Record<string, string> = { 'veg': 'VEG', 'nonveg': 'NONVEG', 'egg': 'NONVEG' };
-  for (const d of dishesData) {
-    const allergens = (d.allergens as string[])
-      .filter((a: string) => ALLERGEN_LIST.includes(a))
-      .map((a: string) => a.toUpperCase());
-    const vegType = VEG_TYPE_MAP[d.veg_type] || 'VEG';
-    await prisma.dish.create({
-      data: {
+  await prisma.dish.createMany({
+    data: dishesData.map((d: any) => {
+      const allergens = (d.allergens as string[])
+        .filter((a: string) => ALLERGEN_LIST.includes(a))
+        .map((a: string) => a.toUpperCase());
+      const vegType = VEG_TYPE_MAP[d.veg_type] || 'VEG';
+      return {
         id: d.id, restaurantId: d.restaurant_id, name: d.name,
         vegType, jainFriendly: d.jain_friendly, spiceLevel: d.spice_level,
         allergens: JSON.stringify(allergens), price: d.price,
         prepMinutes: d.prep_minutes, rating: d.rating,
-      },
-    });
-  }
+      };
+    }),
+  });
 }
 
 // Test setup
@@ -69,7 +69,11 @@ beforeAll(async () => {
   const port = typeof address === 'object' && address ? address.port : 3000;
   serverUrl = `http://127.0.0.1:${port}`;
   console.log(`[Test] MCP Server listening at ${serverUrl}`);
+});
 
+// Create fresh users, profiles, seed data, and MCP clients before each test
+// (cleanupDatabase deletes everything between tests)
+beforeEach(async () => {
   // Use unique emails to avoid conflicts between test runs
   const testRunId = Date.now().toString(36) + Math.random().toString(36).substr(2, 9);
 
@@ -101,14 +105,10 @@ beforeAll(async () => {
     defaultBudget: 5000,
   });
 
-  // Seed restaurant/dish data if empty
-  const testPrisma = new PrismaClient({
-    datasources: { db: { url: `file:${path.join(__dirname, '..', 'test.db')}?schema=public` } },
-  });
+  // Seed restaurants/dishes (cleanupDatabase deleted them)
   await seedTestData(testPrisma);
-  await testPrisma.$disconnect();
 
-  // Create MCP clients with Bearer auth (single persistent clients for all tests)
+  // Create MCP clients with Bearer auth
   userClient = new Client({
     name: 'test-client-user1',
     version: '1.0.0',
@@ -138,6 +138,14 @@ beforeAll(async () => {
 
   await userClient.connect(userTransport);
   await otherUserClient.connect(otherUserTransport);
+});
+
+// Close MCP clients after each test
+afterEach(async () => {
+  if (userClient) await userClient.close();
+  if (otherUserClient) await otherUserClient.close();
+  userClient = null;
+  otherUserClient = null;
 });
 
 afterAll(async () => {

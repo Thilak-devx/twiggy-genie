@@ -90,7 +90,7 @@ afterAll(async () => {
 
 async function cleanupDatabase() {
   console.log('[Test Setup] Cleaning up database...');
-  // Delete in correct FK order
+  // Delete in correct FK order - everything, so all tests start fresh
   await testPrisma.cartItem.deleteMany();
   await testPrisma.confirmation.deleteMany();
   await testPrisma.order.deleteMany();
@@ -131,7 +131,7 @@ export async function createTestUserWithProfile(overrides: Partial<{
 }> = {}) {
   const passwordHash = await bcrypt.hash(overrides.password || 'testpass123', 12);
 
-  const email = overrides.email || `test-${Date.now()}-${Math.random().toString(36).substr(2, 9)}@example.com`;
+  const email = overrides.email || `test-${Date.now()}-${++userIdCounter}-${Math.random().toString(36).substr(2, 9)}@example.com`;
   
   const user = await testPrisma.user.create({
     data: {
@@ -163,7 +163,7 @@ export async function createTestUser(overrides: Partial<{
 }> = {}) {
   const passwordHash = await bcrypt.hash(overrides.password || 'testpass123', 12);
 
-  const email = overrides.email || `test-${Date.now()}-${Math.random().toString(36).substr(2, 9)}@example.com`;
+  const email = overrides.email || `test-${Date.now()}-${++userIdCounter}-${Math.random().toString(36).substr(2, 9)}@example.com`;
   
   const user = await testPrisma.user.create({
     data: {
