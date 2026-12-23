@@ -8,20 +8,47 @@ import { FastifyInstance } from 'fastify';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { CallToolResult, ListToolsResult } from '@modelcontextprotocol/sdk/types.js';
-import { ListToolsRequestSchema, ListToolsResultSchema, CallToolRequestSchema, CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  ListToolsRequestSchema,
+  ListToolsResultSchema,
+  CallToolRequestSchema,
+  CallToolResultSchema,
+  NotificationSchema,
+} from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { AsyncLocalStorage } from 'async_hooks';
 import { verifyAccessToken } from '../auth/service';
 import { Errors, isAppError } from '../common/errors';
 import { searchRestaurants, getMenu } from '../restaurants/service';
-import { getOrCreateActiveCart, addToCart, updateCartItem, removeFromCart, clearCart, validateCartForOrder, getCart } from '../carts/service';
+import {
+  getOrCreateActiveCart,
+  addToCart,
+  updateCartItem,
+  removeFromCart,
+  clearCart,
+  validateCartForOrder,
+  getCart,
+} from '../carts/service';
 import { previewOrder, placeOrder, trackOrder, cancelOrder } from '../orders/service';
-import { Errors as CommonErrors } from '../common/errors';
+
+// ============================================
+// Request-scoped context (userId) via AsyncLocalStorage
+// ============================================
+
+interface McpRequestContext {
+  userId: string;
+}
+
+const mcpContextStorage = new AsyncLocalStorage<McpRequestContext>();
+
+function getCurrentUserId(): string | undefined {
+  return mcpContextStorage.getStore()?.userId;
+}
 
 // ============================================
 // Zod Schemas for Runtime Validation
 // ============================================
 
-// Search Restaurants
 const SearchRestaurantsInputSchema = z.object({
   city: z.string().optional(),
   cuisine: z.string().optional(),
@@ -31,29 +58,24 @@ const SearchRestaurantsInputSchema = z.object({
   offset: z.number().int().nonnegative().default(0).optional(),
 });
 
-// Get Menu
 const GetMenuInputSchema = z.object({
   restaurant_id: z.string().regex(/^R\d{3}$/, 'Invalid restaurant ID format'),
 });
 
-// Add to Cart
 const AddToCartInputSchema = z.object({
   dish_id: z.string().regex(/^D\d{4}$/, 'Invalid dish ID format'),
   quantity: z.number().int().positive().max(100).default(1),
 });
 
-// Place Order
 const PlaceOrderInputSchema = z.object({
   confirmation_id: z.string().uuid('Invalid confirmation ID format'),
   reconfirmed: z.boolean().optional(),
 });
 
-// Track Order
 const TrackOrderInputSchema = z.object({
   order_id: z.string().uuid('Invalid order ID format'),
 });
 
-// Cancel Order
 const CancelOrderInputSchema = z.object({
   order_id: z.string().uuid('Invalid order ID format'),
 });
@@ -208,7 +230,7 @@ function toMcpError(error: unknown): { code: string; message: string; details?: 
     return {
       code: 'VALIDATION_ERROR',
       message: 'Invalid input',
-      details: { errors: error.errors.map(e => `${e.path.join('.')}: ${e.message}`) },
+      details: { errors: error.errors.map((e) => `${e.path.join('.')}: ${e.message}`) },
     };
   }
   if (error instanceof McpError) {
@@ -251,7 +273,7 @@ async function handleAddToCart(args: unknown, context: ToolContext): Promise<Cal
   const cart = await addToCart(context.userId, { dishId: input.dish_id, quantity: input.quantity });
   const result = {
     cart_id: cart.id,
-    items: cart.items.map(item => ({
+    items: cart.items.map((item) => ({
       dish_id: item.dishId,
       dish_name: item.dishName,
       quantity: item.quantity,
@@ -268,7 +290,7 @@ async function handleViewCart(args: unknown, context: ToolContext): Promise<Call
   const cart = await getOrCreateActiveCart(context.userId);
   const result = {
     cart_id: cart.id,
-    items: cart.items.map(item => ({
+    items: cart.items.map((item) => ({
       dish_id: item.dishId,
       dish_name: item.dishName,
       quantity: item.quantity,
@@ -282,27 +304,56 @@ async function handleViewCart(args: unknown, context: ToolContext): Promise<Call
 }
 
 async function handlePreviewOrder(args: unknown, context: ToolContext): Promise<CallToolResult> {
-  const input = z.object({ budget: z.number().int().positive().max(100000).optional() }).parse(args);
+  const input = z
+    .object({ budget: z.number().int().positive().max(100000).optional() })
+    .parse(args);
   const result = await previewOrder(context.userId, { budget: input.budget });
-  return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+  return { content: [{ type: 'text', text: JSON.stringify({
+    confirmation_id: result.confirmationId,
+    total: result.total,
+    eta_minutes: result.etaMinutes,
+    requires_reconfirmation: result.requiresReconfirmation,
+    expires_at: result.expiresAt,
+  })}] };
 }
 
 async function handlePlaceOrder(args: unknown, context: ToolContext): Promise<CallToolResult> {
-  const input = z.object({ confirmation_id: z.string().uuid(), reconfirmed: z.boolean().optional() }).parse(args);
-  const result = await placeOrder(context.userId, { confirmationId: input.confirmation_id, reconfirmed: input.reconfirmed });
-  return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+  const input = z
+    .object({ confirmation_id: z.string().uuid(), reconfirmed: z.boolean().optional() })
+    .parse(args);
+  const result = await placeOrder(context.userId, {
+    confirmationId: input.confirmation_id,
+    reconfirmed: input.reconfirmed,
+  });
+  return { content: [{ type: 'text', text: JSON.stringify({
+    order_id: result.orderId,
+    status: result.status,
+    total: result.total,
+    eta_minutes: result.etaMinutes,
+  })}] };
 }
 
 async function handleTrackOrder(args: unknown, context: ToolContext): Promise<CallToolResult> {
   const input = TrackOrderInputSchema.parse(args);
   const result = await trackOrder(context.userId, input.order_id);
-  return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+  return { content: [{ type: 'text', text: JSON.stringify({
+    order_id: result.orderId,
+    status: result.status,
+    eta_minutes: result.etaMinutes,
+    total: result.total,
+    items: result.items,
+    restaurant: result.restaurant,
+    created_at: result.createdAt,
+  })}] };
 }
 
 async function handleCancelOrder(args: unknown, context: ToolContext): Promise<CallToolResult> {
   const input = CancelOrderInputSchema.parse(args);
   const result = await cancelOrder(context.userId, input.order_id);
-  return { content: [{ type: 'text', text: JSON.stringify(result) }] };
+  return { content: [{ type: 'text', text: JSON.stringify({
+    order_id: result.orderId,
+    status: result.status,
+  })}] };
 }
 
 const TOOL_HANDLERS: Record<string, (args: unknown, context: ToolContext) => Promise<CallToolResult>> = {
@@ -335,117 +386,7 @@ export function createMcpServer(): Server {
 
   // Register tools/list handler
   server.setRequestHandler(ListToolsRequestSchema, async (): Promise<ListToolsResult> => {
-    // Define tools with explicit type assertion to satisfy MCP SDK types
-    const tools: Array<{
-      name: string;
-      description: string;
-      inputSchema: {
-        type: 'object';
-        properties: Record<string, object>;
-        required?: string[];
-        additionalProperties: boolean;
-      };
-    }> = [
-      {
-        name: 'search_restaurants',
-        description: 'Search restaurants with optional filters',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            city: { type: 'string' },
-            cuisine: { type: 'string' },
-            price_band: { type: 'integer', minimum: 1, maximum: 3 },
-            is_open: { type: 'boolean' },
-            limit: { type: 'integer', minimum: 1, maximum: 100, default: 20 },
-            offset: { type: 'integer', minimum: 0, default: 0 },
-          },
-          additionalProperties: false,
-        },
-      },
-      {
-        name: 'get_menu',
-        description: 'Get menu for a restaurant',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            restaurant_id: { type: 'string', pattern: '^R\\d{3}$' },
-          },
-          required: ['restaurant_id'],
-          additionalProperties: false,
-        },
-      },
-      {
-        name: 'add_to_cart',
-        description: 'Add a dish to the cart',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            dish_id: { type: 'string', pattern: '^D\\d{4}$' },
-            quantity: { type: 'integer', minimum: 1, maximum: 100, default: 1 },
-          },
-          required: ['dish_id'],
-          additionalProperties: false,
-        },
-      },
-      {
-        name: 'view_cart',
-        description: 'View current cart contents',
-        inputSchema: {
-          type: 'object',
-          properties: {},
-          additionalProperties: false,
-        },
-      },
-      {
-        name: 'preview_order',
-        description: 'Preview order and create confirmation',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            budget: { type: 'integer', minimum: 1, maximum: 100000 },
-          },
-          additionalProperties: false,
-        },
-      },
-      {
-        name: 'place_order',
-        description: 'Place order using confirmation',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            confirmation_id: { type: 'string', format: 'uuid' },
-            reconfirmed: { type: 'boolean' },
-          },
-          required: ['confirmation_id'],
-          additionalProperties: false,
-        },
-      },
-      {
-        name: 'track_order',
-        description: 'Track order status',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            order_id: { type: 'string', format: 'uuid' },
-          },
-          required: ['order_id'],
-          additionalProperties: false,
-        },
-      },
-      {
-        name: 'cancel_order',
-        description: 'Cancel an order',
-        inputSchema: {
-          type: 'object',
-          properties: {
-            order_id: { type: 'string', format: 'uuid' },
-          },
-          required: ['order_id'],
-          additionalProperties: false,
-        },
-      },
-    ];
-    return { tools };
+    return { tools: TOOLS };
   });
 
   // Register tools/call handler
@@ -453,8 +394,8 @@ export function createMcpServer(): Server {
     const { name } = request.params;
     const args = request.params.arguments ?? {};
 
-    // Extract userId from request context (set by auth middleware)
-    const userId = (request as any).userId;
+    // Extract userId from request-scoped context (set by auth middleware)
+    const userId = getCurrentUserId();
     if (!userId) {
       throw new McpError('UNAUTHORIZED', 'Authentication required');
     }
@@ -464,16 +405,9 @@ export function createMcpServer(): Server {
       throw new McpError('METHOD_NOT_FOUND', `Unknown tool: ${name}`);
     }
 
-    try {
-      return await handler(args, { userId });
-    } catch (error) {
-      const mcpError = toMcpError(error);
-      // Return error as structured content
-      return {
-        content: [{ type: 'text', text: JSON.stringify(mcpError) }],
-        isError: true,
-      };
-    }
+    // Let errors propagate - the MCP SDK converts thrown errors into JSON-RPC
+    // error responses, which causes the client promise to reject (as tests expect).
+    return await handler(args, { userId });
   });
 
   return server;
@@ -484,7 +418,6 @@ export function createMcpServer(): Server {
 // ============================================
 
 let mcpServerInstance: ReturnType<typeof createMcpServer> | null = null;
-let transportInstance: StreamableHTTPServerTransport | null = null;
 
 export function getMcpServer(): ReturnType<typeof createMcpServer> {
   if (!mcpServerInstance) {
@@ -493,59 +426,84 @@ export function getMcpServer(): ReturnType<typeof createMcpServer> {
   return mcpServerInstance;
 }
 
+function createStatelessTransport(): StreamableHTTPServerTransport {
+  // Stateless mode: one transport handles exactly one request. A new transport
+  // is required for every HTTP request to /mcp. This avoids the
+  // "Stateless transport cannot be reused across requests" error from the MCP SDK.
+  return new StreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  });
+}
+
 export async function registerMcpRoutes(app: FastifyInstance): Promise<void> {
   const mcpServer = getMcpServer();
 
-  // Create transport
-  transportInstance = new StreamableHTTPServerTransport({
-    sessionIdGenerator: () => crypto.randomUUID(),
-  });
-
-  // Connect server to transport
-  await mcpServer.connect(transportInstance);
-
-  // Disable body parsing for MCP endpoint - transport needs raw request body
-  app.addContentTypeParser('application/json', { parseAs: 'buffer' }, (req, payload, done) => {
-    done(null, payload);
-  });
-
   // MCP endpoint with Bearer auth
-  app.all('/mcp', {
-    config: {
-      body: { parse: false }, // Disable Fastify body parsing for MCP endpoint
+  // Let Fastify parse the JSON body normally, then pass it to the transport as parsedBody.
+  // This avoids the body stream being consumed before the transport can read it.
+  app.route({
+    method: ['GET', 'POST', 'DELETE'],
+    url: '/mcp',
+    handler: async (request, reply) => {
+      // Extract Bearer token
+      const authHeader = request.headers.authorization;
+      if (!authHeader?.startsWith('Bearer ')) {
+        return reply.code(401).send({
+          code: 'UNAUTHORIZED',
+          message: 'Authorization header required',
+        });
+      }
+
+      const token = authHeader.slice(7);
+      let userId: string;
+      try {
+        const payload = await verifyAccessToken(token);
+        userId = payload.userId;
+      } catch (error) {
+        return reply.code(401).send({
+          code: 'UNAUTHORIZED',
+          message: 'Invalid or expired token',
+        });
+      }
+
+      // Run the transport within the request-scoped context so tool handlers
+      // can access the authenticated userId via AsyncLocalStorage
+      const context = { userId };
+      return mcpContextStorage.run(context, async () => {
+        // Each request gets its own stateless transport. Before connecting, reset
+        // the Server's internal transport reference so connect() can be called again.
+        // The MCP SDK's Server.connect() throws if already connected to a transport.
+        (mcpServer as any)._transport = undefined;
+        const transport = createStatelessTransport();
+        await mcpServer.connect(transport);
+
+        try {
+          // POST requests have a JSON body; GET/DELETE do not.
+          // Pass parsedBody so the transport uses it directly instead of
+          // trying to re-read from request.raw (whose stream may be consumed).
+          const parsedBody = request.method === 'POST' ? request.body : undefined;
+          await transport.handleRequest(request.raw, reply.raw, parsedBody);
+        } catch (error) {
+          const err = error as Error;
+          request.log.error({ err, stack: err.stack }, 'MCP transport error');
+          if (!reply.sent) {
+            return reply.code(500).send({
+              code: 'INTERNAL_ERROR',
+              message: err.message,
+              stack: err.stack,
+            });
+          }
+        } finally {
+          await transport.close();
+          (mcpServer as any)._transport = undefined;
+        }
+      });
     },
-  }, async (request, reply) => {
-    // Extract Bearer token
-    const authHeader = request.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
-      return reply.code(401).send({
-        code: 'UNAUTHORIZED',
-        message: 'Authorization header required',
-      });
-    }
-
-    const token = authHeader.slice(7);
-    try {
-      const payload = await verifyAccessToken(token);
-      // Attach userId to request for tool handlers
-      (request as any).userId = payload.userId;
-    } catch (error) {
-      return reply.code(401).send({
-        code: 'UNAUTHORIZED',
-        message: 'Invalid or expired token',
-      });
-    }
-
-    // Handle the MCP request via transport
-    await transportInstance!.handleRequest(request.raw, reply.raw);
   });
 
   // Cleanup on shutdown
   app.addHook('onClose', async () => {
-    if (transportInstance) {
-      await transportInstance.close();
-      transportInstance = null;
-    }
     if (mcpServerInstance) {
       await mcpServerInstance.close();
       mcpServerInstance = null;
@@ -553,5 +511,5 @@ export async function registerMcpRoutes(app: FastifyInstance): Promise<void> {
   });
 }
 
-export { toMcpError, McpError };
-export type { ToolContext };
+export { toMcpError, McpError, mcpContextStorage };
+export type { ToolContext, McpRequestContext };
