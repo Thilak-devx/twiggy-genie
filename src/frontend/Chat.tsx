@@ -39,7 +39,7 @@ export function Chat() {
     abortControllerRef.current = new AbortController();
 
     try {
-      for await (const event of streamAgent(userMessage, conversation.currentConversationId)) {
+      for await (const event of streamAgent(userMessage, conversation.currentConversationId, abortControllerRef.current.signal)) {
         switch (event.type) {
           case 'tool_call': {
             addTurn({
@@ -86,13 +86,15 @@ export function Chat() {
         }
       }
     } catch (err: any) {
-      addTurn({
-        turn_id: `turn-${Date.now()}-error`,
-        role: 'assistant',
-        content: `Error: ${err.message}`,
-        tool_calls: [],
-        created_at: new Date().toISOString(),
-      });
+      if (err?.name !== 'AbortError') {
+        addTurn({
+          turn_id: `turn-${Date.now()}-error`,
+          role: 'assistant',
+          content: `Error: ${err.message}`,
+          tool_calls: [],
+          created_at: new Date().toISOString(),
+        });
+      }
     } finally {
       setIsStreaming(false);
       abortControllerRef.current = null;

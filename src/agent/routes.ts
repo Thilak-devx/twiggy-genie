@@ -1,16 +1,86 @@
 /**
- * Agent Routes for Phase 4
- * Handles SSE streaming for MCP tool orchestration
+ * Authenticated agent routes with SSE streaming and complete-turn persistence.
  */
 
-import { FastifyInstance } from 'fastify';
+import { FastifyInstance, FastifyReply } from 'fastify';
 import { verifyAccessToken } from '../auth/service';
-import { processAgentMessage } from './service';
+import { AgentEvent, AgentPreviousTurn, processAgentMessage } from './service';
 import { prisma } from '../common/prisma';
 
-export async function agentRoutes(app: FastifyInstance) {
-  // POST /agent/stream - Stream agent responses via authenticated fetch
-  app.post('/agent/stream', async (request, reply) => {
+export interface AgentRouteOptions {
+  processMessage?: typeof processAgentMessage;
+}
+
+async function persistCompletedAssistantEvents(conversationId: string, events: AgentEvent[]) {
+  const completedResultIds = new Set(
+    events.filter((event) => event.type === 'tool_result' && event.toolCallId).map((event) => event.toolCallId),
+  );
+  const toolCalls = events
+    .filter((event) => event.type === 'tool_call' && event.toolCallId && completedResultIds.has(event.toolCallId))
+    .map((event) => ({ id: event.toolCallId, name: event.toolName, input: event.toolInput }));
+  const toolResults = events.filter((event) => event.type === 'tool_result' && event.toolCallId);
+  const responses = events.filter((event) => event.type === 'response' && event.content);
+  const errors = events.filter((event) => event.type === 'error' && event.content);
+
+  await prisma.$transaction(async (tx) => {
+    if (toolCalls.length > 0) {
+      await tx.conversationTurn.create({
+        data: {
+          conversationId,
+          role: 'assistant',
+          content: '',
+          toolCalls: JSON.stringify(toolCalls),
+        },
+      });
+    }
+    for (const event of toolResults) {
+      await tx.conversationTurn.create({
+        data: {
+          conversationId,
+          role: 'tool',
+          content: JSON.stringify(event.toolOutput),
+          toolCalls: JSON.stringify([{
+            id: event.toolCallId,
+            name: event.toolName,
+            output: event.toolOutput,
+          }]),
+        },
+      });
+    }
+    for (const event of responses) {
+      await tx.conversationTurn.create({
+        data: {
+          conversationId,
+          role: 'assistant',
+          content: event.content!,
+          toolCalls: JSON.stringify([]),
+        },
+      });
+    }
+    for (const event of errors) {
+      await tx.conversationTurn.create({
+        data: {
+          conversationId,
+          role: 'assistant',
+          content: `Error: ${event.content}`,
+          toolCalls: JSON.stringify([]),
+        },
+      });
+    }
+    await tx.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+  });
+}
+
+function writeEvent(reply: FastifyReply, event: AgentEvent): void {
+  if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+    reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+  }
+}
+
+export async function agentRoutes(app: FastifyInstance, options: AgentRouteOptions = {}) {
+  const runAgentMessage = options.processMessage ?? processAgentMessage;
+  // The app registers this plugin at /api/agent, so this endpoint is /api/agent/stream.
+  app.post('/stream', async (request, reply) => {
     const authHeader = request.headers.authorization;
     if (!authHeader?.startsWith('Bearer ')) {
       return reply.code(401).send({ code: 'UNAUTHORIZED', message: 'Authorization header required' });
@@ -19,173 +89,119 @@ export async function agentRoutes(app: FastifyInstance) {
     const token = authHeader.slice(7);
     const payload = await verifyAccessToken(token);
     const userId = payload.userId;
-
-    const body = request.body as { message?: string; conversationId?: string };
-    const message = body.message;
-    const conversationId = body.conversationId;
-
-    if (!message) {
+    const body = request.body as { message?: unknown; conversationId?: unknown };
+    if (typeof body?.message !== 'string' || !body.message.trim()) {
       return reply.code(400).send({ code: 'VALIDATION_ERROR', message: 'Message is required' });
     }
+    if (body.conversationId !== undefined && typeof body.conversationId !== 'string') {
+      return reply.code(400).send({ code: 'VALIDATION_ERROR', message: 'conversationId must be a string' });
+    }
+    const message = body.message;
 
-    // Create conversation if not provided
-    let convId = conversationId;
-    if (!convId) {
+    let convId = body.conversationId;
+    if (convId) {
+      const existing = await prisma.conversation.findFirst({ where: { id: convId, userId }, select: { id: true } });
+      if (!existing) return reply.code(404).send({ code: 'CONVERSATION_NOT_FOUND', message: 'Conversation not found' });
+    } else {
       const conversation = await prisma.conversation.create({
-        data: {
-          userId,
-          title: message.length > 50 ? message.slice(0, 47) + '...' : message,
-        },
+        data: { userId, title: message.length > 50 ? message.slice(0, 47) + '...' : message },
       });
       convId = conversation.id;
     }
 
-    // Save user turn
+    // Load history before inserting the current request so the current user text
+    // is appended to the model request exactly once.
+    const previousTurns = await prisma.conversationTurn.findMany({
+      where: { conversationId: convId },
+      orderBy: { createdAt: 'asc' },
+      select: { role: true, content: true, toolCalls: true },
+    }) as AgentPreviousTurn[];
     await prisma.conversationTurn.create({
-      data: {
-        conversationId: convId,
-        role: 'user',
-        content: message,
-        toolCalls: JSON.stringify([]),
-      },
+      data: { conversationId: convId, role: 'user', content: message, toolCalls: JSON.stringify([]) },
     });
 
-    // Set up SSE response
-    reply.header('Content-Type', 'text/event-stream');
-    reply.header('Cache-Control', 'no-cache');
-    reply.header('Connection', 'keep-alive');
+    reply.hijack();
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
 
-    const send = (data: any) => {
-      reply.raw.write(`data: ${JSON.stringify(data)}\n\n`);
+    const controller = new AbortController();
+    const abortIfDisconnected = () => {
+      if (!reply.raw.writableEnded) controller.abort();
     };
+    request.raw.once('aborted', abortIfDisconnected);
+    reply.raw.once('close', abortIfDisconnected);
 
+    const events: AgentEvent[] = [];
     try {
-      const generator = await processAgentMessage(userId, token, message, convId);
-
+      const generator = await runAgentMessage(userId, token, message, convId, previousTurns, {
+        signal: controller.signal,
+      });
       for await (const event of generator) {
-        send(event);
-
-        // Persist assistant turns
-        if (event.type === 'response' && event.content) {
-          await prisma.conversationTurn.create({
-            data: {
-              conversationId: convId,
-              role: 'assistant',
-              content: event.content,
-              toolCalls: JSON.stringify([]),
-            },
-          });
-        } else if (event.type === 'tool_call') {
-          await prisma.conversationTurn.create({
-            data: {
-              conversationId: convId,
-              role: 'assistant',
-              content: `Calling ${event.toolName}...`,
-              toolCalls: JSON.stringify([{ name: event.toolName, input: event.toolInput }]),
-            },
-          });
-        } else if (event.type === 'tool_result') {
-          await prisma.conversationTurn.create({
-            data: {
-              conversationId: convId,
-              role: 'assistant',
-              content: `Tool result: ${event.toolName}`,
-              toolCalls: JSON.stringify([{ name: event.toolName, output: event.toolOutput }]),
-            },
-          });
-        }
-
-        // Small delay to allow streaming to be visible
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        if (controller.signal.aborted) break;
+        events.push(event);
+        writeEvent(reply, event);
       }
 
-      // Update conversation timestamp
-      await prisma.conversation.update({
-        where: { id: convId },
-        data: { updatedAt: new Date() },
-      });
-
-      reply.raw.end();
-    } catch (err: any) {
-      send({ type: 'error', content: err.message || 'Stream failed' });
-      reply.raw.end();
+      if (!controller.signal.aborted && !request.raw.aborted) {
+        await persistCompletedAssistantEvents(convId, events);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        const event = { type: 'error', content: err instanceof Error ? err.message : 'Stream failed' } as AgentEvent;
+        events.push(event);
+        writeEvent(reply, event);
+        await persistCompletedAssistantEvents(convId, events);
+      }
+    } finally {
+      request.raw.off('aborted', abortIfDisconnected);
+      reply.raw.off('close', abortIfDisconnected);
+      if (!reply.raw.destroyed && !reply.raw.writableEnded) reply.raw.end();
     }
   });
 
-  // GET /agent/conversations - List user's conversations
-  app.get('/agent/conversations', async (request, reply) => {
+  app.get('/conversations', async (request, reply) => {
     const authHeader = request.headers.authorization;
     if (!authHeader?.startsWith('Bearer ')) {
       return reply.code(401).send({ code: 'UNAUTHORIZED', message: 'Authorization header required' });
     }
-
-    const token = authHeader.slice(7);
-    const payload = await verifyAccessToken(token);
-
+    const payload = await verifyAccessToken(authHeader.slice(7));
     const conversations = await prisma.conversation.findMany({
       where: { userId: payload.userId },
       orderBy: { updatedAt: 'desc' },
-      select: {
-        id: true,
-        title: true,
-        createdAt: true,
-        updatedAt: true,
-        _count: {
-          select: { turns: true },
-        },
-      },
+      select: { id: true, title: true, createdAt: true, updatedAt: true, _count: { select: { turns: true } } },
     });
-
     return reply.send({ conversations });
   });
 
-  // GET /agent/conversations/:id - Get specific conversation with turns
-  app.get('/agent/conversations/:id', async (request, reply) => {
+  app.get('/conversations/:id', async (request, reply) => {
     const authHeader = request.headers.authorization;
     if (!authHeader?.startsWith('Bearer ')) {
       return reply.code(401).send({ code: 'UNAUTHORIZED', message: 'Authorization header required' });
     }
-
-    const token = authHeader.slice(7);
-    const payload = await verifyAccessToken(token);
-
+    const payload = await verifyAccessToken(authHeader.slice(7));
     const { id } = request.params as { id: string };
-
     const conversation = await prisma.conversation.findFirst({
       where: { id, userId: payload.userId },
-      include: {
-        turns: {
-          orderBy: { createdAt: 'asc' },
-        },
-      },
+      include: { turns: { orderBy: { createdAt: 'asc' } } },
     });
-
-    if (!conversation) {
-      return reply.code(404).send({ code: 'CONVERSATION_NOT_FOUND', message: 'Conversation not found' });
-    }
-
+    if (!conversation) return reply.code(404).send({ code: 'CONVERSATION_NOT_FOUND', message: 'Conversation not found' });
     return reply.send(conversation);
   });
 
-  // POST /agent/conversations - Create a new conversation
-  app.post('/agent/conversations', async (request, reply) => {
+  app.post('/conversations', async (request, reply) => {
     const authHeader = request.headers.authorization;
     if (!authHeader?.startsWith('Bearer ')) {
       return reply.code(401).send({ code: 'UNAUTHORIZED', message: 'Authorization header required' });
     }
-
-    const token = authHeader.slice(7);
-    const payload = await verifyAccessToken(token);
-
+    const payload = await verifyAccessToken(authHeader.slice(7));
     const { title } = request.body as { title?: string };
-
     const conversation = await prisma.conversation.create({
-      data: {
-        userId: payload.userId,
-        title: title || 'New Conversation',
-      },
+      data: { userId: payload.userId, title: title || 'New Conversation' },
     });
-
     return reply.code(201).send(conversation);
   });
 }

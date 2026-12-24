@@ -71,10 +71,10 @@ This architecture **enforces** allergy, diet, budget, confirmation, and per-user
 
 | Flow | Mechanism |
 |------|-----------|
-| **Initial confirmation** | `previewOrder` creates `confirmation` record: `confirmation_id` (UUID), `cart_id`, `user_id`, `total`, `expires_at` (now + 10 min), `status` (`PENDING`\|`CONFIRMED`\|`EXPIRED`\|`USED`), `requiresReconfirmation`. Returns `confirmation_id` to agent. Implemented in `src/orders/service.ts` (`previewOrder`). |
-| **Explicit user confirmation** | Agent asks user "Confirm order total ₹X from [restaurant]? Reply 'yes' to proceed." User must explicitly affirm. (Pending Phase 4) |
-| **Placement gate** | `placeOrder` requires valid `confirmation_id` from bearer token's user. Checks: `confirmation.status == 'PENDING'`, `confirmation.expiresAt > now`, `confirmation.userId == userId`, `confirmation.cartId` matches user's active cart. On success: `confirmation.status = 'USED'`, cart → `ORDERED`, order created. Implemented in `src/orders/service.ts` (`placeOrder`). |
-| **High-total reconfirmation (> ₹2,000)** | `previewOrder` sets `confirmation.requiresReconfirmation = true` if `total > 2000`. `placeOrder` checks this flag: if true, requires `reconfirmed: true` in input (user must call fresh `previewOrder` and explicitly reconfirm). Agent must ask user again: "This order exceeds ₹2,000. Please confirm once more." Implemented in `src/orders/service.ts` (`placeOrder` with `reconfirmed` flag). |
+| **Initial confirmation** | `previewOrder` creates a `PENDING` record from the authenticated user's current server-side cart, item prices, restaurant, address, and total. Client-supplied totals or snapshots are ignored. |
+| **Explicit user confirmation** | `POST /api/orders/:confirmationId/approve` verifies Bearer token ownership and expiry. A valid human action changes `PENDING` to `APPROVED`. MCP exposes no approval tool. |
+| **Placement gate** | `placeOrder` requires an owned, unexpired `APPROVED` confirmation. It revalidates cart quantities, prices, restaurant, delivery address, and total, then consumes the confirmation as `USED` in the same transaction as order creation. |
+| **High-total reconfirmation (> ₹2,000)** | High-value confirmation remains `PENDING` after the `INITIAL` approval and requires a distinct `HIGH_VALUE` approval. Placement ignores model-supplied `reconfirmed` flags. |
 | **Budget conflict + high-total interaction** | If `total > budget` AND `total > 2000`: **budget check wins** → hard reject. No reconfirmation offered for unaffordable orders. Documented in `INTENT_TEST_PLAN.md` (intent 5). |
 
 ### 5. Injected-Text Guardrails (M5)
@@ -193,7 +193,7 @@ This architecture **enforces** allergy, diet, budget, confirmation, and per-user
 1. **Backend-first guardrails**: All allergy/diet/budget/confirmation checks happen in service layer — never trust LLM or client.
 2. **Opaque display strings**: Restaurant `description` returned as `display_description` only; agent prompt hardened.
 3. **Deterministic confirmation flow**: Preview → confirmation record → explicit user "yes" → place with confirmation_id.
-4. **High-total reconfirmation**: >₹2000 requires second fresh preview + explicit `reconfirmed: true` flag.
+4. **High-total reconfirmation**: >₹2,000 requires a second authenticated human approval.
 4. **Per-user isolation via Bearer token**: Every operation validates token → userId → ownership check.
 5. **SQLite for dev, PostgreSQL for prod**: Schema uses JSON strings for arrays/enums; swap provider for production.
 6. **Test isolation**: Each test gets clean DB via beforeEach cleanup; sequential execution avoids race conditions.
@@ -226,19 +226,19 @@ This architecture **enforces** allergy, diet, budget, confirmation, and per-user
 - Tests run sequentially via vitest `pool: forks, singleFork: true` to avoid DB conflicts
 - Each test gets clean DB via `beforeEach` cleanup
 
-### 2. High-Total Reconfirmation Implementation ✅
+### 2. Human Approval and High-Value Confirmation
 **Verified in `src/orders/service.ts`:**
-- `previewOrder` creates confirmation with `requiresReconfirmation = (total > 2000)`
-- `placeOrder` validates: `if (confirmation.requiresReconfirmation && !input.reconfirmed)` → throws `RECONFIRMATION_REQUIRED`
-- **Fresh confirmation required**: Test `should allow placement after fresh preview for high-total` calls `previewOrder` twice — second call creates new confirmation with fresh expiry
-- **Ownership, expiry, cart identity, exact total validated** in `placeOrder`:
+- `previewOrder` creates a server-derived snapshot and sets `requiresReconfirmation = (total > 2000)`
+- Authenticated human approval advances `PENDING` to `APPROVED`
+- High-value orders require distinct `INITIAL` and `HIGH_VALUE` approval stages
+- Placement validates ownership, expiry, server snapshot and cart integrity:
   - `confirmation.userId === userId`
-  - `confirmation.status === 'PENDING'`
+  - `confirmation.status === 'APPROVED'`
   - `confirmation.expiresAt > now`
   - `confirmation.cart.userId === userId`
   - `confirmation.total` matches cart total (via `validateCartForOrder`)
 - **Prevents reuse/replay**: Confirmation status updated to `USED` in same transaction as order creation
-- **Client-provided `reconfirmed: true` alone is insufficient** — must pair with fresh confirmation ID from new `previewOrder` call
+- **Model-provided `reconfirmed: true` is ignored** and the MCP tool does not expose approval
 
 ### 3. Bearer Authentication on Protected Endpoints ✅
 **All protected routes use identical auth pattern:**
@@ -346,11 +346,12 @@ This document updated with verified audit evidence above.
 
 ### 6. Order Placement & Cancellation ✅
 **Verified in `src/orders/service.ts`:**
-- **Preview**: Validates cart, budget, creates confirmation (UUID, expiresAt +10min, requiresReconfirmation if >₹2000)
-- **Place**: Validates confirmation (owned, PENDING, unexpired), reconfirmation flag for high-total, transaction creates order + updates statuses
+- **Preview**: Validates cart and budget, then stores a server-generated snapshot (UUID, expiry, high-value flag)
+- **Approve**: Authenticated human action validates ownership, expiry, and snapshot before updating approval state
+- **Place**: Validates approved confirmation and current snapshot, then atomically consumes it and creates the order
 - **Track**: Returns order with items, status, ETA, restaurant
 - **Cancel**: Only PLACED/ACCEPTED; ownership check
-- **High-total reconfirmation**: Requires fresh preview + `reconfirmed: true` flag
+- **High-total reconfirmation**: Requires a second authenticated human approval
 - **Tests**: 24 order tests passing
 
 ### 7. Cross-User Isolation ✅
@@ -428,8 +429,8 @@ This document updated with verified Phase 2 audit evidence.
 | `get_menu` | restaurant_id (R###) | restaurant + dishes[] (with allergens[], veg_type, etc.) | Closed restaurant check |
 | `add_to_cart` | dish_id (D####), quantity | cart_id, items[], total, restaurant_id | Allergen, diet, restaurant consistency, open check |
 | `view_cart` | (none) | cart_id, items[], total, restaurant_id | Per-user isolation |
-| `preview_order` | budget? | confirmation_id, total, eta_minutes, requires_reconfirmation, expires_at | Budget, allergen, diet re-validation |
-| `place_order` | confirmation_id, reconfirmed? | order_id, status, total, eta_minutes | Confirmation ownership, expiry, reconfirmation flag |
+| `preview_order` | budget? | confirmation_id, server cart lines, restaurant, address, total, ETA, expiry | Budget, allergen, diet re-validation |
+| `place_order` | confirmation_id | order_id, status, total, eta_minutes | Approval, ownership, expiry, snapshot, atomic consumption |
 | `track_order` | order_id (UUID) | order_id, status, eta_minutes, total, items[], restaurant | Per-user ownership check |
 | `cancel_order` | order_id (UUID) | order_id, status | Per-user ownership, only PLACED/ACCEPTED |
 
@@ -459,7 +460,7 @@ This document updated with verified Phase 2 audit evidence.
 | **Diet check** | `add_to_cart` → calls `addToCart` which calls `checkDietCompatibility` |
 | **Budget check** | `preview_order` → calls `previewOrder` which calls `checkBudget` |
 | **Confirmation expiry** | `place_order` validates `confirmation.expiresAt > now` |
-| **High-total reconfirmation** | `place_order` checks `confirmation.requiresReconfirmation && input.reconfirmed` |
+| **High-total reconfirmation** | Authenticated human approval endpoint requires distinct `INITIAL` and `HIGH_VALUE` stages |
 | **Closed restaurant** | `add_to_cart` / `preview_order` check `restaurant.isOpen` |
 | **Confirmation ownership** | `place_order` validates `confirmation.userId === userId` |
 | **Order ownership** | `track_order` / `cancel_order` validate `order.userId === userId` |
@@ -474,7 +475,7 @@ This document updated with verified Phase 2 audit evidence.
 - All 8 tools have strict JSON Schema `inputSchema` definitions
 - Zod schemas used for runtime validation in handlers
 - Structured error responses: `{ code: string, message: string, details?: object }`
-- Error codes: `UNAUTHORIZED`, `VALIDATION_ERROR`, `METHOD_NOT_FOUND`, `INTERNAL_ERROR`, plus business codes (`ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_NOT_FOUND`, `ORDER_NOT_FOUND`, `RECONFIRMATION_REQUIRED`, `RESTAURANT_CLOSED`, `FORBIDDEN`)
+- Error codes: `UNAUTHORIZED`, `VALIDATION_ERROR`, `METHOD_NOT_FOUND`, `INTERNAL_ERROR`, plus business codes (`ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_NOT_FOUND`, `ORDER_NOT_FOUND`, `RESTAURANT_CLOSED`, `FORBIDDEN`)
 
 ### 6. Streamable HTTP Transport Behavior ✅
 | Aspect | Implementation |

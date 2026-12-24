@@ -7,8 +7,8 @@
  */
 
 import { FastifyInstance } from 'fastify';
-import { previewOrder, placeOrder, trackOrder, cancelOrder } from './service';
-import { PreviewOrderSchema, PlaceOrderSchema } from '../common/validation';
+import { approveConfirmation, previewOrder, placeOrder, trackOrder, cancelOrder } from './service';
+import { ApproveConfirmationSchema, PreviewOrderSchema, PlaceOrderSchema } from '../common/validation';
 import { validate } from '../common/validation';
 import { Errors } from '../common/errors';
 import { verifyAccessToken } from '../auth/service';
@@ -29,6 +29,16 @@ export async function orderRoutes(app: FastifyInstance) {
     const payload = await verifyAccessToken(token);
     const input = validate(PreviewOrderSchema, request.body);
     const result = await previewOrder(payload.userId, input);
+    return reply.send(result);
+  });
+
+  // Human approval is a separate authenticated HTTP action and is not an MCP tool.
+  app.post('/orders/:confirmationId/approve', async (request, reply) => {
+    const token = request.user!.token;
+    const payload = await verifyAccessToken(token);
+    const { confirmationId } = request.params as { confirmationId: string };
+    const input = validate(ApproveConfirmationSchema, request.body);
+    const result = await approveConfirmation(payload.userId, confirmationId, input);
     return reply.send(result);
   });
 

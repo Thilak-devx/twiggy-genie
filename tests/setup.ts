@@ -50,23 +50,18 @@ function stringifyAllergens(arr: string[]): string {
 (testPrisma as any).stringifyAllergens = stringifyAllergens;
 
 beforeAll(async () => {
+  console.log('[Test Setup] Syncing Prisma schema to the isolated test database...');
+  execSync('npx prisma db push --skip-generate', {
+    cwd: path.join(__dirname, '..'),
+    env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL },
+    stdio: 'inherit',
+  });
   console.log('[Test Setup] Connecting to test database...');
   await testPrisma.$connect();
   console.log('[Test Setup] Connected to test database');
   
-  // Check if tables exist, if not push schema
   const tables = await testPrisma.$queryRaw`SELECT name FROM sqlite_master WHERE type='table'`;
   console.log('[Test Setup] Tables in test database:', tables);
-  
-  if ((tables as any[]).length === 0) {
-    console.log('[Test Setup] No tables found, pushing schema...');
-    execSync('npx prisma db push', { 
-      cwd: path.join(__dirname, '..'),
-      env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL },
-      stdio: 'inherit'
-    });
-    console.log('[Test Setup] Schema pushed successfully');
-  }
   
   await testPrisma.$executeRaw`PRAGMA foreign_keys = ON`;
   
@@ -94,6 +89,8 @@ async function cleanupDatabase() {
   await testPrisma.cartItem.deleteMany();
   await testPrisma.confirmation.deleteMany();
   await testPrisma.order.deleteMany();
+  await testPrisma.conversationTurn.deleteMany();
+  await testPrisma.conversation.deleteMany();
   await testPrisma.cart.deleteMany();
   await testPrisma.dish.deleteMany();
   await testPrisma.restaurant.deleteMany();

@@ -69,7 +69,6 @@ const AddToCartInputSchema = z.object({
 
 const PlaceOrderInputSchema = z.object({
   confirmation_id: z.string().uuid('Invalid confirmation ID format'),
-  reconfirmed: z.boolean().optional(),
 });
 
 const TrackOrderInputSchema = z.object({
@@ -134,7 +133,6 @@ const PlaceOrderJsonSchema = {
   type: 'object' as const,
   properties: {
     confirmation_id: { type: 'string' as const, format: 'uuid' },
-    reconfirmed: { type: 'boolean' as const },
   },
   required: ['confirmation_id'],
   additionalProperties: false,
@@ -314,16 +312,18 @@ async function handlePreviewOrder(args: unknown, context: ToolContext): Promise<
     eta_minutes: result.etaMinutes,
     requires_reconfirmation: result.requiresReconfirmation,
     expires_at: result.expiresAt,
+    items: result.items,
+    restaurant: result.restaurant,
+    delivery_address: result.deliveryAddress,
   })}] };
 }
 
 async function handlePlaceOrder(args: unknown, context: ToolContext): Promise<CallToolResult> {
   const input = z
-    .object({ confirmation_id: z.string().uuid(), reconfirmed: z.boolean().optional() })
+    .object({ confirmation_id: z.string().uuid() })
     .parse(args);
   const result = await placeOrder(context.userId, {
     confirmationId: input.confirmation_id,
-    reconfirmed: input.reconfirmed,
   });
   return { content: [{ type: 'text', text: JSON.stringify({
     order_id: result.orderId,

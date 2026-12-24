@@ -158,6 +158,37 @@ async function authenticatedFetch(
   return response;
 }
 
+async function callMcpTool<T>(name: string, args: Record<string, unknown>): Promise<T> {
+  const response = await authenticatedFetch(`${MCP_BASE}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      method: 'tools/call',
+      params: { name, arguments: args },
+      id: crypto.randomUUID(),
+    }),
+  });
+  if (!response.ok) return handleResponse<T>(response);
+
+  const rpc = await response.json();
+  if (rpc.error) throw new Error(rpc.error.message || `MCP ${name} failed`);
+  const result = rpc.result;
+  const text = result?.content?.find((block: { type?: string }) => block.type === 'text')?.text;
+  if (result?.isError) {
+    let message = text || `MCP ${name} failed`;
+    try {
+      const structured = JSON.parse(message);
+      message = structured.message || message;
+    } catch {
+      // Keep the server-provided text.
+    }
+    throw new Error(message);
+  }
+  if (typeof text !== 'string') throw new Error(`MCP ${name} returned no result`);
+  return JSON.parse(text) as T;
+}
+
 export async function searchRestaurants(args: {
   city?: string;
   cuisine?: string;
@@ -221,32 +252,40 @@ export async function viewCart() {
   return response.json();
 }
 
-export async function previewOrder(args: { budget?: number }) {
-  const response = await authenticatedFetch(`${MCP_BASE}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      method: 'tools/call',
-      params: { name: 'preview_order', arguments: args },
-      id: Date.now(),
-    }),
-  });
-  return response.json();
+export interface ServerOrderPreview {
+  confirmation_id: string;
+  total: number;
+  eta_minutes: number;
+  requires_reconfirmation: boolean;
+  expires_at: string;
+  items: Array<{ dishId: string; dishName: string; quantity: number; unitPrice: number; lineTotal: number }>;
+  restaurant: { id: string; name: string };
+  delivery_address: string;
 }
 
-export async function placeOrder(args: { confirmation_id: string; reconfirmed?: boolean }) {
-  const response = await authenticatedFetch(`${MCP_BASE}`, {
+export async function previewOrder(args: { budget?: number }): Promise<ServerOrderPreview> {
+  return callMcpTool<ServerOrderPreview>('preview_order', args);
+}
+
+export async function placeOrder(args: { confirmation_id: string }) {
+  return callMcpTool<{ order_id: string; status: string; total: number; eta_minutes: number }>('place_order', args);
+}
+
+export async function approveOrderConfirmation(
+  confirmationId: string,
+  stage: 'INITIAL' | 'HIGH_VALUE',
+) {
+  const response = await authenticatedFetch(`${API_BASE}/orders/${confirmationId}/approve`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      method: 'tools/call',
-      params: { name: 'place_order', arguments: args },
-      id: Date.now(),
-    }),
+    body: JSON.stringify({ stage }),
   });
-  return response.json();
+  return handleResponse<{
+    confirmationId: string;
+    status: 'PENDING' | 'APPROVED';
+    requiresSecondApproval: boolean;
+    total: number;
+  }>(response);
 }
 
 export async function trackOrder(args: { order_id: string }) {
@@ -283,6 +322,7 @@ export async function cancelOrder(args: { order_id: string }) {
 export async function* streamAgent(
   message: string,
   conversationId?: string,
+  signal?: AbortSignal,
 ): AsyncGenerator<AgentEvent, void, unknown> {
   const response = await authenticatedFetch(`${API_BASE}/agent/stream`, {
     method: 'POST',
@@ -291,6 +331,7 @@ export async function* streamAgent(
       ...(authState.accessToken ? { Authorization: `Bearer ${authState.accessToken}` } : {}),
     },
     body: JSON.stringify({ message, conversationId }),
+    signal,
   });
 
   if (!response.ok || !response.body) {
@@ -323,6 +364,7 @@ export async function* streamAgent(
       }
     }
   } finally {
+    if (signal?.aborted) await reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }

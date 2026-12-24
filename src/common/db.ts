@@ -29,7 +29,7 @@ export const CART_STATUSES = ['ACTIVE', 'PREVIEWED', 'ORDERED', 'ABANDONED'] as 
 export type CartStatus = typeof CART_STATUSES[number];
 
 // ConfirmationStatus constants
-export const CONFIRMATION_STATUSES = ['PENDING', 'CONFIRMED', 'EXPIRED', 'USED'] as const;
+export const CONFIRMATION_STATUSES = ['PENDING', 'APPROVED', 'USED'] as const;
 export type ConfirmationStatus = typeof CONFIRMATION_STATUSES[number];
 
 /**

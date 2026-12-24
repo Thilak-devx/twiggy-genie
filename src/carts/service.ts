@@ -5,6 +5,7 @@
  */
 
 import prisma from '../common/prisma';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { Errors } from '../common/errors';
 import { AddToCartOutput, UpdateCartItemOutput } from '../common/validation';
 import { parseAllergens, parseDiet, parseVegType, stringifyAllergens, checkDietCompatibility, checkAllergenConflict, Diet, Allergen, VegType } from '../common/db';
@@ -265,17 +266,27 @@ export async function clearCart(userId: string): Promise<CartData> {
 /**
  * Validate cart for preview/order (re-check all guardrails)
  */
-export async function validateCartForOrder(userId: string, cartId: string): Promise<{
+export async function validateCartForOrder(
+  userId: string,
+  cartId: string,
+  client: PrismaClient | Prisma.TransactionClient = prisma,
+): Promise<{
   cart: CartData;
-  profile: { diet: Diet; allergens: Allergen[]; defaultBudget: number | null; lat: number; lng: number };
+  profile: { diet: Diet; allergens: Allergen[]; defaultBudget: number | null; address: string; lat: number; lng: number };
 }> {
-  const cart = await getCart(userId, cartId);
+  const rawCart = await client.cart.findUnique({
+    where: { id: cartId },
+    include: { items: { include: { dish: true } }, restaurant: true },
+  });
+  if (!rawCart) throw Errors.cartNotFound(cartId);
+  if (rawCart.userId !== userId) throw Errors.forbidden('Access denied to this cart');
+  const cart = formatCart(rawCart);
 
   if (cart.items.length === 0) {
     throw Errors.cartEmpty();
   }
 
-  const profile = await prisma.profile.findUnique({ where: { userId } });
+  const profile = await client.profile.findUnique({ where: { userId } });
   if (!profile) {
     throw Errors.profileNotFound(userId);
   }
@@ -285,9 +296,16 @@ export async function validateCartForOrder(userId: string, cartId: string): Prom
 
   // Re-validate all items against current profile
   for (const item of cart.items) {
-    const dish = await prisma.dish.findUnique({ where: { id: item.dishId } });
+    const dish = await client.dish.findUnique({ where: { id: item.dishId }, include: { restaurant: true } });
     if (!dish) {
       throw Errors.dishNotFound(item.dishId);
+    }
+
+    if (!dish.restaurant.isOpen) {
+      throw Errors.restaurantClosed(dish.restaurantId, dish.restaurant.name);
+    }
+    if (cart.restaurantId !== dish.restaurantId) {
+      throw Errors.wrongRestaurant(cart.restaurantId ?? '', dish.restaurantId);
     }
 
     const dishVegType = parseVegType(dish.vegType);
@@ -312,6 +330,7 @@ export async function validateCartForOrder(userId: string, cartId: string): Prom
       diet: userDiet, 
       allergens: userAllergens, 
       defaultBudget: profile.defaultBudget,
+      address: profile.address,
       lat: profile.lat,
       lng: profile.lng,
     } 

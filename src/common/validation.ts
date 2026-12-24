@@ -25,7 +25,7 @@ export type OrderStatus = z.infer<typeof OrderStatusSchema>;
 export const CartStatusSchema = z.enum(['ACTIVE', 'PREVIEWED', 'ORDERED', 'ABANDONED']);
 export type CartStatus = z.infer<typeof CartStatusSchema>;
 
-export const ConfirmationStatusSchema = z.enum(['PENDING', 'CONFIRMED', 'EXPIRED', 'USED']);
+export const ConfirmationStatusSchema = z.enum(['PENDING', 'APPROVED', 'USED']);
 export type ConfirmationStatus = z.infer<typeof ConfirmationStatusSchema>;
 
 // ============================================
@@ -120,12 +120,15 @@ export const PreviewOrderSchema = z.object({
 
 export const PlaceOrderSchema = z.object({
   confirmationId: z.string().uuid('Invalid confirmation ID format'),
-  // Set to true when user reconfirms a high-total order (>₹2000)
-  reconfirmed: z.boolean().optional(),
+});
+
+export const ApproveConfirmationSchema = z.object({
+  stage: z.enum(['INITIAL', 'HIGH_VALUE']),
 });
 
 export type PreviewOrderInput = z.infer<typeof PreviewOrderSchema>;
 export type PlaceOrderInput = z.infer<typeof PlaceOrderSchema>;
+export type ApproveConfirmationInput = z.infer<typeof ApproveConfirmationSchema>;
 
 // ============================================
 // MCP TOOL SCHEMAS (matching architecture.md exactly)

@@ -1,7 +1,7 @@
 import React from 'react';
 import { useApp } from './store';
 
-export function CartDrawer() {
+export function CartDrawer({ onCheckout }: { onCheckout: () => void }) {
   const { cart } = useApp();
 
   return (
@@ -23,7 +23,7 @@ export function CartDrawer() {
               <div className="flex-1">
                 <div className="font-medium text-gray-900">{item.dishName}</div>
                 <div className="text-sm text-gray-600">
-                  ${item.price.toFixed(2)} × {item.quantity} = ${item.lineTotal.toFixed(2)}
+                  ₹{item.price.toLocaleString('en-IN')} × {item.quantity} = ₹{item.lineTotal.toLocaleString('en-IN')}
                 </div>
               </div>
             </div>
@@ -34,10 +34,10 @@ export function CartDrawer() {
       <div className="p-4 border-t border-gray-200 bg-white">
         <div className="flex justify-between mb-2">
           <span className="text-gray-600">Total</span>
-          <span className="font-bold">{cart.total.toFixed(2)}</span>
+          <span className="font-bold">₹{cart.total.toLocaleString('en-IN')}</span>
         </div>
         {cart.items.length > 0 && (
-          <button className="w-full py-3 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 transition-colors">
+          <button onClick={onCheckout} className="w-full py-3 bg-blue-600 text-white rounded-lg font-semibold hover:bg-blue-700 transition-colors">
             Checkout
           </button>
         )}

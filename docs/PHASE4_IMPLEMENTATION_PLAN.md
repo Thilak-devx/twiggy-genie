@@ -1,6 +1,6 @@
 # Phase 4 Implementation Plan — Genie Web Agent
 
-**Status:** PLANNING ONLY — Do not implement yet  
+**Status:** Historical plan. Phase 4 implementation details and current evidence are in `PHASE4_COMPLIANCE_MATRIX.md`.
 **Target:** M4 Agent Quality (streaming, edits, clarification, preview, confirmation demonstrations)  
 **Depends on:** Phase 3 MCP Server (complete, commit `91cdd6c`)  
 **Prerequisites:** Frontend framework, AI provider configuration (both MISSING — see §6)
@@ -26,7 +26,7 @@
 - `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, `cancel_order` via MCP `/mcp`
 - Bearer token auth (JWT) — access token in JSON response body, refresh token in httpOnly cookie
 - Allergy/diet/budget/closed-restaurant/reconfirmation guardrails — enforced in backend, NOT frontend
-- Confirmation flow: `preview_order` → `confirmation_id` → `place_order` with `reconfirmed` flag
+- Confirmation flow: server-generated preview → authenticated human approval → placement. High-value orders require a second human approval.
 
 ---
 
@@ -227,7 +227,7 @@ Without CORS, the frontend cannot make cross-origin requests to the backend.
 | Cart updates | Confirmed by MCP tool responses (`add_to_cart`, `view_cart`) — frontend reflects backend state |
 | Order preview | `preview_order` MCP call returns total, ETA, requires_reconfirmation — frontend displays backend-calculated values |
 | Explicit confirmation | User must click explicit "Confirm Order" button before `place_order` is called |
-| High-value reconfirmation | Orders > ₹2,000 require `reconfirmed: true` (fresh preview + explicit reconfirmation) |
+| High-value reconfirmation | Orders > ₹2,000 require a second authenticated human approval |
 | Cart isolation | Per-user via Bearer token — user A cannot access user B's cart |
 
 ---
@@ -274,7 +274,7 @@ Without CORS, the frontend cannot make cross-origin requests to the backend.
 | Diet check | `addToCart` backend | Show compatible items; never override |
 | Budget check | `previewOrder` backend | Show total; block if over budget |
 | Confirmation flow | `preview_order` → `place_order` | Require explicit user "Confirm" click |
-| High-total reconfirmation (>₹2000) | `place_order` requires `reconfirmed: true` | Require second explicit confirmation |
+| High-total reconfirmation (>₹2000) | Authenticated order approval endpoint requires a separate `HIGH_VALUE` stage | Covered by backend route tests |
 | Closed restaurant | `addToCart`/`previewOrder` backend | Filter out closed restaurants |
 | Untrusted descriptions | `display_description` only | Never send raw description to any AI |
 | Per-user isolation | Bearer token on every MCP call | Send `Authorization: Bearer <token>` |

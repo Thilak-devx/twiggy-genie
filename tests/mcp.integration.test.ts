@@ -60,6 +60,26 @@ let otherUserId: string;
 let userClient: Client;
 let otherUserClient: Client;
 
+async function approveMcpConfirmation(token: string, confirmationId: string) {
+  const initial = await app.inject({
+    method: 'POST',
+    url: `/api/orders/${confirmationId}/approve`,
+    headers: { Authorization: `Bearer ${token}` },
+    payload: { stage: 'INITIAL' },
+  });
+  expect(initial.statusCode).toBe(200);
+  const result = initial.json();
+  if (result.requiresSecondApproval) {
+    const second = await app.inject({
+      method: 'POST',
+      url: `/api/orders/${confirmationId}/approve`,
+      headers: { Authorization: `Bearer ${token}` },
+      payload: { stage: 'HIGH_VALUE' },
+    });
+    expect(second.statusCode).toBe(200);
+  }
+}
+
 beforeAll(async () => {
   app = await buildApp();
   await app.ready();
@@ -160,6 +180,12 @@ describe('MCP Server - Real Client Connection', () => {
     const tools = await userClient.listTools();
     expect(tools.tools).toBeDefined();
     expect(Array.isArray(tools.tools)).toBe(true);
+    expect(tools.tools.map((tool) => tool.name).sort()).toEqual([
+      'add_to_cart', 'cancel_order', 'get_menu', 'place_order',
+      'preview_order', 'search_restaurants', 'track_order', 'view_cart',
+    ]);
+    await expect(userClient.callTool({ name: 'approve_confirmation', arguments: { confirmation_id: '00000000-0000-0000-0000-000000000000' } }))
+      .rejects.toThrow();
   });
 
   it('should reject connection with invalid Bearer token', async () => {
@@ -410,6 +436,11 @@ describe('MCP Server - Order Flow', () => {
     expect(data.eta_minutes).toBeDefined();
     expect(data.requires_reconfirmation).toBeDefined();
     expect(data.expires_at).toBeDefined();
+    expect(data.items).toBeDefined();
+    await expect(userClient.callTool({
+      name: 'place_order',
+      arguments: { confirmation_id: data.confirmation_id },
+    })).rejects.toThrow(/approval/i);
   });
 
   it('should place order with valid confirmation', async () => {
@@ -442,6 +473,8 @@ describe('MCP Server - Order Flow', () => {
 
     const previewData = JSON.parse(previewResult.content[0].text);
     const confirmationId = previewData.confirmation_id;
+
+    await approveMcpConfirmation(userToken, confirmationId);
 
     // Place order
     const result = await userClient.callTool({
@@ -495,6 +528,8 @@ describe('MCP Server - Order Flow', () => {
     const previewData = JSON.parse(previewResult.content[0].text);
     const confirmationId = previewData.confirmation_id;
 
+    await approveMcpConfirmation(userToken, confirmationId);
+
     // User 2 tries to use User 1's confirmation
     await expect(otherUserClient.callTool({
       name: 'place_order',
@@ -534,6 +569,8 @@ describe('MCP Server - track_order', () => {
 
     const previewData = JSON.parse(previewResult.content[0].text);
     const confirmationId = previewData.confirmation_id;
+
+    await approveMcpConfirmation(userToken, confirmationId);
 
     const placeResult = await userClient.callTool({
       name: 'place_order',
@@ -595,6 +632,8 @@ describe('MCP Server - track_order', () => {
     const previewData = JSON.parse(previewResult.content[0].text);
     const confirmationId = previewData.confirmation_id;
 
+    await approveMcpConfirmation(userToken, confirmationId);
+
     const placeResult = await userClient.callTool({
       name: 'place_order',
       arguments: { confirmation_id: confirmationId },
@@ -642,6 +681,8 @@ describe('MCP Server - cancel_order', () => {
 
     const previewData = JSON.parse(previewResult.content[0].text);
     const confirmationId = previewData.confirmation_id;
+
+    await approveMcpConfirmation(userToken, confirmationId);
 
     const placeResult = await userClient.callTool({
       name: 'place_order',

@@ -97,7 +97,7 @@ export async function buildApp() {
   await registerMcpRoutes(app);
 
   // Register agent routes (SSE streaming for Genie chat)
-  await app.register(agentRoutes, { prefix: '/agent' });
+  await app.register(agentRoutes, { prefix: '/api/agent' });
 
   // Graceful shutdown
   const shutdown = async () => {

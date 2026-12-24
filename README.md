@@ -13,6 +13,7 @@ Twiggy Genie is a conversational AI agent that helps users order food through na
 - **Restaurant Search**: Filter by city, cuisine, price band, open status
 - **Cart Management**: Per-user isolated carts with guardrails (allergen, diet, restaurant consistency)
 - **Order Flow**: Preview → Confirmation → Place → Track → Cancel
+- **Human Approval**: Authenticated approval is required before placement, with a separate second approval for totals above ₹2,000
 - **Guardrails**: Allergen, diet, budget, confirmation, reconfirmation (>₹2000), restaurant closed
 - **Prompt Injection Defense**: Restaurant descriptions treated as opaque display strings
 - **MCP Server**: 8 tools exposed via Streamable HTTP at `/mcp` with Bearer auth
@@ -103,6 +104,7 @@ prisma/
 
 ### Orders
 - `POST /api/orders/preview` - Preview order (creates confirmation)
+- `POST /api/orders/:confirmationId/approve` - Human approval (body `{ "stage": "INITIAL" | "HIGH_VALUE" }`)
 - `POST /api/orders/place` - Place order with confirmation
 - `GET /api/orders/:id` - Track order
 - `POST /api/orders/:id/cancel` - Cancel order
@@ -127,8 +129,8 @@ All tools require `Authorization: Bearer <token>` header:
 | Allergen | `addToCart`, `previewOrder`, `placeOrder` |
 | Diet (VEG/JAIN) | `addToCart`, `previewOrder`, `placeOrder` |
 | Budget | `previewOrder`, `placeOrder` |
-| Confirmation | `placeOrder` (requires valid, unexpired, owned confirmation) |
-| Reconfirmation (>₹2000) | `placeOrder` (requires `reconfirmed: true` after fresh preview) |
+| Confirmation | Authenticated approval changes `PENDING` to `APPROVED`, then placement atomically consumes it as `USED` |
+| High-value approval (>₹2000) | Requires separate `INITIAL` and `HIGH_VALUE` approvals on the authenticated HTTP endpoint |
 | Restaurant Closed | `addToCart` |
 | Cross-User Isolation | All cart/order operations verify ownership |
 
@@ -157,6 +159,8 @@ npm run test:watch
 - Agent prompt hardened against prompt injection
 - All guardrails enforced at backend/service layer
 - Bearer token required for all mutating operations
+- Confirmation snapshots are generated from the authenticated user's server-side cart and profile
+- MCP exposes order placement but has no order approval tool
 - Cross-user access prevented by ownership checks
 
 ## License

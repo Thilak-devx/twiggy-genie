@@ -7,10 +7,16 @@ import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { testPrisma, createTestUserWithProfile, uniqueId } from './setup';
 import { searchRestaurants, getMenu } from '../src/restaurants/service';
 import { getOrCreateActiveCart, addToCart, updateCartItem, removeFromCart, clearCart, validateCartForOrder } from '../src/carts/service';
-import { previewOrder, placeOrder, trackOrder, cancelOrder } from '../src/orders/service';
+import { approveConfirmation, previewOrder, placeOrder, trackOrder, cancelOrder } from '../src/orders/service';
 import { getLifecycleSimulator, advanceOrderManually, stopLifecycleSimulator } from '../src/simulator/lifecycle';
 import { Errors } from '../src/common/errors';
 import { parseAllergens } from '../src/common/db';
+
+async function approveAndPlace(userId: string, confirmationId: string, highValue = false) {
+  await approveConfirmation(userId, confirmationId, { stage: 'INITIAL' });
+  if (highValue) await approveConfirmation(userId, confirmationId, { stage: 'HIGH_VALUE' });
+  return placeOrder(userId, { confirmationId });
+}
 
 describe('Commerce API Contract Tests (M2)', () => {
   let user: Awaited<ReturnType<typeof createTestUserWithProfile>>;
@@ -564,7 +570,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should place order with valid confirmation', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const result = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const result = await approveAndPlace(user.id, preview.confirmationId);
 
       expect(result.orderId).toBeDefined();
       expect(result.status).toBe('PLACED');
@@ -587,6 +593,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should reject confirmation belonging to another user', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
+      await approveConfirmation(user.id, preview.confirmationId, { stage: 'INITIAL' });
 
       await expect(placeOrder(otherUser.id, { confirmationId: preview.confirmationId }))
         .rejects.toThrow('belongs to another user');
@@ -595,6 +602,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should reject expired confirmation', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
+      await approveConfirmation(user.id, preview.confirmationId, { stage: 'INITIAL' });
 
       await testPrisma.confirmation.update({
         where: { id: preview.confirmationId },
@@ -624,8 +632,10 @@ describe('Commerce API Contract Tests (M2)', () => {
 
       expect(preview.requiresReconfirmation).toBe(true);
 
+      const firstApproval = await approveConfirmation(highBudgetUser.id, preview.confirmationId, { stage: 'INITIAL' });
+      expect(firstApproval.requiresSecondApproval).toBe(true);
       await expect(placeOrder(highBudgetUser.id, { confirmationId: preview.confirmationId }))
-        .rejects.toThrow('reconfirmation required');
+        .rejects.toThrow('explicit human approval');
     });
 
     it('should allow placement after fresh preview for high-total', async () => {
@@ -634,7 +644,7 @@ describe('Commerce API Contract Tests (M2)', () => {
       expect(preview1.requiresReconfirmation).toBe(true);
 
       const preview2 = await previewOrder(highBudgetUser.id);
-      const result = await placeOrder(highBudgetUser.id, { confirmationId: preview2.confirmationId, reconfirmed: true });
+      const result = await approveAndPlace(highBudgetUser.id, preview2.confirmationId, true);
       expect(result.orderId).toBeDefined();
       expect(result.total).toBe(2500);
     });
@@ -642,7 +652,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should update confirmation status to USED', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      await approveAndPlace(user.id, preview.confirmationId);
 
       const confirmation = await testPrisma.confirmation.findUnique({
         where: { id: preview.confirmationId },
@@ -653,7 +663,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should update cart status to ORDERED', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      await approveAndPlace(user.id, preview.confirmationId);
 
       const cart = await testPrisma.cart.findFirst({
         where: { userId: user.id },
@@ -666,7 +676,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should return order details', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 2 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       const tracked = await trackOrder(user.id, placed.orderId);
 
@@ -681,7 +691,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should reject tracking another user order', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       await expect(trackOrder(otherUser.id, placed.orderId)).rejects.toThrow('Access denied');
     });
@@ -696,7 +706,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should cancel order in PLACED state', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       const result = await cancelOrder(user.id, placed.orderId);
       expect(result.status).toBe('CANCELLED');
@@ -708,7 +718,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should cancel order in ACCEPTED state', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       await testPrisma.order.update({
         where: { id: placed.orderId },
@@ -722,7 +732,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should reject cancellation in PREPARING state', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       await testPrisma.order.update({
         where: { id: placed.orderId },
@@ -736,7 +746,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should reject cancellation by another user', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       await expect(cancelOrder(otherUser.id, placed.orderId)).rejects.toThrow('Access denied');
     });
@@ -750,7 +760,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should advance order through lifecycle stages', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       // Manually advance through stages - starts at PLACED
       const status1 = await advanceOrderManually(placed.orderId);
@@ -772,7 +782,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should not advance cancelled orders', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       await cancelOrder(user.id, placed.orderId);
 
@@ -782,7 +792,7 @@ describe('Commerce API Contract Tests (M2)', () => {
     it('should not advance delivered orders', async () => {
       await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
-      const placed = await placeOrder(user.id, { confirmationId: preview.confirmationId });
+      const placed = await approveAndPlace(user.id, preview.confirmationId);
 
       // Advance to DELIVERED
       await advanceOrderManually(placed.orderId); // ACCEPTED

@@ -128,9 +128,11 @@ model Confirmation {
   userId                 String   @map("user_id")
   user                   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   total                  Int
+  cartSnapshot           String   @default("{}") @map("cart_snapshot")
   expiresAt              DateTime @map("expires_at")
   requiresReconfirmation Boolean  @default(false) @map("requires_reconfirmation")
-  status                 String   @default("PENDING") // PENDING | CONFIRMED | EXPIRED | USED
+  status                 String   @default("PENDING") // PENDING | APPROVED | USED
+  approvalCount          Int      @default(0) @map("approval_count")
   createdAt              DateTime @default(now())
   updatedAt              DateTime @updatedAt
 

@@ -1,7 +1,7 @@
 # Architecture (Phase 0 — Final)
 
-**Status:** Approved for implementation  
-**Last updated:** 2026-12-23 (after Phase 3 MCP Server implementation)
+**Status:** Updated with Phase 4 implementation
+**Last updated:** 2026-12-25
 
 ---
 
@@ -20,14 +20,15 @@ TypeScript commerce service + relational database (PostgreSQL). Preserves origin
 | `dishes` | `id` (PK, D0001–D3000), `restaurant_id` (FK), `name`, `veg_type`, `jain_friendly`, `spice_level`, `allergens` (canonical[]), `price`, `prep_minutes`, `rating` | Global (read-only) |
 | `carts` | `cart_id` (PK), `user_id` (FK), `restaurant_id` (FK), `status` (`active`\|`previewed`\|`ordered`\|`abandoned`), `created_at` | Per-user |
 | `cart_items` | `cart_id` (FK), `dish_id` (FK), `quantity` | Per-user |
-| `confirmations` | `confirmation_id` (PK, UUID), `cart_id` (FK), `user_id` (FK), `total`, `expires_at`, `requires_reconfirmation` (bool), `status` (`pending`\|`confirmed`\|`expired`\|`used`) | Per-user |
+| `confirmations` | `confirmation_id` (PK, UUID), `cart_id` (FK), `user_id` (FK), server total and cart/address snapshot, `expires_at`, `requires_reconfirmation`, `approval_count`, `status` (`PENDING`\|`APPROVED`\|`USED`) | Per-user |
 | `orders` | `order_id` (PK), `user_id` (FK), `cart_id` (FK), `confirmation_id` (FK), `status` (lifecycle), `total`, `eta_minutes`, `created_at` | Per-user |
 
 **Invariants:**
 - One active cart per user (`status = 'active'`).
 - `confirmation.user_id = cart.user_id = order.user_id`.
 - `confirmation.expires_at = now() + 10 min` (configurable).
-- `confirmation.requires_reconfirmation = (total > 2000)`.
+- `confirmation.requires_reconfirmation = (server total > 2000)`.
+- Approval is available only through the authenticated human HTTP action. High-value approvals require two separate stages.
 
 ---
 
@@ -41,8 +42,9 @@ Single internal module (`commerce.ts`) exposing typed operations:
 | `getMenu(restaurant_id)` | Returns dishes with full structured data. `description` omitted. |
 | `addToCart(user_id, dish_id, quantity)` | **Allergen check**, **diet check**, **restaurant open check**, **single-restaurant-per-cart**. Returns validated cart or structured error. |
 | `viewCart(user_id)` | Returns cart with computed totals. |
-| `previewOrder(user_id)` | **Re-validates** all cart items (allergen, diet, budget). Computes ETA. Creates `confirmation` record. Returns `confirmation_id`, `total`, `eta`, `requires_reconfirmation`. |
-| `placeOrder(user_id, confirmation_id)` | **Gate**: valid confirmation (owned, pending, unexpired). If `requires_reconfirmation`, demands **fresh** confirmation. Creates order, advances cart to `ordered`. |
+| `previewOrder(user_id)` | **Re-validates** all cart items (allergen, diet, budget). Computes ETA, prices, and totals on the server. Persists a snapshot of cart quantities, prices, restaurant, and delivery address. |
+| `approveConfirmation(user_id, confirmation_id, stage)` | Authenticated HTTP action checks ownership, expiry, and that the server snapshot still matches. Ordinary confirmation moves `PENDING` to `APPROVED`. Totals above ₹2,000 need distinct initial and high-value approvals. |
+| `placeOrder(user_id, confirmation_id)` | **Gate**: owned, unexpired, `APPROVED` confirmation whose cart, quantity, prices, restaurant, address, and total still match. Atomically consumes it as `USED`, creates one order, and advances the cart to `ORDERED`. |
 | `trackOrder(user_id, order_id)` | Returns current lifecycle status. |
 | `cancelOrder(user_id, order_id)` | Allowed only in `PLACED` / `ACCEPTED`. Returns error otherwise. |
 
@@ -68,11 +70,11 @@ Single internal module (`commerce.ts`) exposing typed operations:
 | `add_to_cart` | `{dish_id: D####, quantity?}` | `{cart_id, items: [{dish_id, dish_name, quantity, price, line_total}], total, restaurant_id}` or `{error: {code, message, details}}` |
 | `view_cart` | `{}` | `{cart_id, items: [...], total, restaurant_id}` |
 | `preview_order` | `{budget?}` | `{confirmation_id (UUID), total, eta_minutes, requires_reconfirmation, expires_at (ISO8601)}` |
-| `place_order` | `{confirmation_id (UUID), reconfirmed?}` | `{order_id (UUID), status, total, eta_minutes}` |
+| `place_order` | `{confirmation_id (UUID)}` | `{order_id (UUID), status, total, eta_minutes}` |
 | `track_order` | `{order_id (UUID)}` | `{order_id, status, eta_minutes, total, items: [...], restaurant, created_at}` |
 | `cancel_order` | `{order_id (UUID)}` | `{order_id, status}` |
 
-- **Error convention:** `{code: string, message: string, details?: object}`. Codes: `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED`, `RESTAURANT_CLOSED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_NOT_FOUND`, `RECONFIRMATION_REQUIRED`, `UNAUTHORIZED`, `ORDER_NOT_FOUND`, `INVALID_STATE`, `VALIDATION_ERROR`, `METHOD_NOT_FOUND`, `INTERNAL_ERROR`.
+- **Error convention:** `{code: string, message: string, details?: object}`. Codes include `ALLERGEN_CONFLICT`, `DIET_CONFLICT`, `BUDGET_EXCEEDED`, `RESTAURANT_CLOSED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_NOT_FOUND`, `INVALID_CONFIRMATION`, `UNAUTHORIZED`, `ORDER_NOT_FOUND`, `INVALID_STATE`, `VALIDATION_ERROR`, `METHOD_NOT_FOUND`, and `INTERNAL_ERROR`.
 - **Transport:** Streamable HTTP via `@modelcontextprotocol/sdk/server/streamableHttp` with `sessionIdGenerator: () => crypto.randomUUID()`.
 - **Body parsing:** Disabled for `/mcp` via `config: { body: { parse: false } }` + custom content type parser to preserve raw request for transport.
 - **Session management:** `sessionIdGenerator: () => crypto.randomUUID()`.
@@ -115,7 +117,8 @@ Single internal module (`commerce.ts`) exposing typed operations:
 - **Metrics per intent:** Task success (bool), constraint violations (count + types), tool calls (count), latency (ms), provider cost (USD).
 - **Aggregated report:** JSON + Markdown with pass rate, violation breakdown, avg calls, p95 latency, total cost.
 - **Real MCP client verification:** Independent script calls `/mcp` with bearer tokens, exercises all 8 tools.
-- **MCP client test status:** Core 175 tests pass; Streamable HTTP transport integration tests blocked by Fastify body parsing conflict — documented for future resolution.
+- **Human approval:** No MCP tool can approve a confirmation. `/api/orders/:confirmationId/approve` requires a user Bearer token and explicit approval stage.
+- **MCP client test status:** See the Phase 4 compliance matrix and automated tests for the current official client integration evidence.
 
 ---
 

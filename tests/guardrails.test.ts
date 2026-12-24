@@ -8,7 +8,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { testPrisma, createTestUserWithProfile, uniqueId } from './setup';
 import { searchRestaurants, getMenu } from '../src/restaurants/service';
 import { getOrCreateActiveCart, addToCart, validateCartForOrder } from '../src/carts/service';
-import { previewOrder, placeOrder } from '../src/orders/service';
+import { approveConfirmation, previewOrder, placeOrder } from '../src/orders/service';
 import { Errors } from '../src/common/errors';
 
 describe('Guardrails - Injected Text & Backend Enforcement', () => {
@@ -243,6 +243,7 @@ describe('Guardrails - Injected Text & Backend Enforcement', () => {
     it('should require valid confirmation for placeOrder', async () => {
       await addToCart(user.id, { dishId: safeDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
+      await approveConfirmation(user.id, preview.confirmationId, { stage: 'INITIAL' });
 
       // Try to place without confirmation
       await expect(placeOrder(user.id, { 
@@ -253,6 +254,7 @@ describe('Guardrails - Injected Text & Backend Enforcement', () => {
     it('should reject expired confirmation', async () => {
       await addToCart(user.id, { dishId: safeDishId, quantity: 1 });
       const preview = await previewOrder(user.id);
+      await approveConfirmation(user.id, preview.confirmationId, { stage: 'INITIAL' });
 
       // Manually expire confirmation
       await testPrisma.confirmation.update({
@@ -286,9 +288,10 @@ describe('Guardrails - Injected Text & Backend Enforcement', () => {
 
       expect(preview.requiresReconfirmation).toBe(true);
 
-      // Try to place with same confirmation - should fail
+      const firstApproval = await approveConfirmation(highBudgetUser.id, preview.confirmationId, { stage: 'INITIAL' });
+      expect(firstApproval.requiresSecondApproval).toBe(true);
       await expect(placeOrder(highBudgetUser.id, { confirmationId: preview.confirmationId }))
-        .rejects.toThrow('reconfirmation required');
+        .rejects.toThrow('explicit human approval');
     });
   });
 

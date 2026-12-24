@@ -8,9 +8,10 @@ import { OrderPreview } from './OrderPreview';
 import { ClarificationDialog } from './ClarificationDialog';
 
 export function App() {
-  const { setIsAuthenticated } = useApp();
+  const { cart, setIsAuthenticated } = useApp();
   const [isLoading, setIsLoading] = useState(true);
   const [showAuth, setShowAuth] = useState(false);
+  const [showOrderPreview, setShowOrderPreview] = useState(false);
 
   useEffect(() => {
     const auth = getAuthState();
@@ -103,7 +104,7 @@ export function App() {
           <h1 className="text-xl font-bold text-gray-900">Twiggy Genie</h1>
           <p className="text-sm text-gray-500 mt-2">AI food ordering agent</p>
         </div>
-        <CartDrawer />
+        <CartDrawer onCheckout={() => setShowOrderPreview(true)} />
         <div className="mt-4 p-6 border-t border-gray-200">
           <button
             onClick={handleLogout}
@@ -124,6 +125,15 @@ export function App() {
             <h1 className="text-lg font-semibold text-gray-900">Genie Chat</h1>
           </div>
           <div className="flex items-center gap-4">
+            {cart.items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowOrderPreview(true)}
+                className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-700 lg:hidden"
+              >
+                Checkout · {cart.itemCount}
+              </button>
+            )}
             <div className="flex items-center gap-2 px-3 py-1 bg-white border border-gray-200 rounded-full">
               <span className="w-2 h-2 rounded-full bg-green-500" />
               <span className="text-sm text-gray-600">Online</span>
@@ -143,7 +153,7 @@ export function App() {
       </div>
 
       {/* Order Preview Modal */}
-      <OrderPreview />
+      <OrderPreview isOpen={showOrderPreview} onClose={() => setShowOrderPreview(false)} />
 
       {/* Clarification Dialog */}
       <ClarificationDialog />
