@@ -26,6 +26,7 @@ model User {
   carts         Cart[]
   orders        Order[]
   confirmations Confirmation[]
+  conversations Conversation[]
 
   @@map("users")
 }
@@ -158,3 +159,33 @@ model Order {
   @@index([status])
   @@map("orders")
 }
+
+model Conversation {
+  id        String   @id @default(uuid())
+  userId    String   @map("user_id")
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title     String   @default("New Conversation")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  turns ConversationTurn[]
+
+  @@index([userId])
+  @@index([updatedAt])
+  @@map("conversations")
+}
+
+model ConversationTurn {
+  id             String   @id @default(uuid())
+  conversationId String   @map("conversation_id")
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String   @map("role") // user | assistant | system
+  content        String   @map("content")
+  toolCalls      String   @default("[]") @map("tool_calls") // JSON array of tool calls
+  createdAt      DateTime @default(now())
+
+  @@index([conversationId])
+  @@index([createdAt])
+  @@map("conversation_turns")
+}
+

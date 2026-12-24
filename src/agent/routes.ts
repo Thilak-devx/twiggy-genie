@@ -37,7 +37,7 @@ export async function agentRoutes(app: FastifyInstance) {
     };
 
     try {
-      const generator = await processAgentMessage(userId, message, conversationId);
+      const generator = await processAgentMessage(userId, message, conversationId!);
 
       for await (const event of generator) {
         send(event);
@@ -76,7 +76,7 @@ export async function agentRoutes(app: FastifyInstance) {
     const token = authHeader.slice(7);
     const payload = await verifyAccessToken(token);
 
-    const { id } = request.params as { id: string };
+    const { id } = request.params as { id?: string };
 
     // TODO: Implement conversation retrieval from database
     return reply.send({ conversationId: id, turns: [] });
