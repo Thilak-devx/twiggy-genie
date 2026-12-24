@@ -21,5 +21,5 @@
     "types": ["node", "vitest/globals"]
   },
   "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist", "**/*.test.ts", "prisma/**/*"]
+  "exclude": ["node_modules", "dist", "**/*.test.ts", "prisma/**/*", "src/frontend/**/*", "src/agent/**/*", "src/main.tsx", "src/index.ts"]
 }

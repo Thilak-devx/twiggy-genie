@@ -10,8 +10,10 @@ import { orderRoutes } from './orders/routes';
 import { restaurantRoutes } from './restaurants/routes';
 import { Errors, isAppError } from './common/errors';
 import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
 import { startLifecycleSimulator, stopLifecycleSimulator } from './simulator/lifecycle';
 import { registerMcpRoutes } from './mcp/server';
+import { agentRoutes } from './agent/routes';
 
 export async function buildApp() {
   const app = Fastify({
@@ -24,6 +26,11 @@ export async function buildApp() {
   await app.register(cookie, {
     secret: process.env.JWT_SECRET || 'dev-cookie-secret-change-in-production',
     parseOptions: {},
+  });
+
+  await app.register(cors, {
+    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    credentials: true,
   });
 
   // Global error handler
@@ -88,6 +95,9 @@ export async function buildApp() {
 
   // Register MCP routes (no prefix - exact /mcp endpoint)
   await registerMcpRoutes(app);
+
+  // Register agent routes (SSE streaming for Genie chat)
+  await app.register(agentRoutes, { prefix: '/agent' });
 
   // Graceful shutdown
   const shutdown = async () => {
