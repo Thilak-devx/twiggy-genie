@@ -4,7 +4,7 @@
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { buildApp } from '../src/app';
+import { buildApp } from '../src/server';
 import { register } from '../src/auth/service';
 import { upsertProfile } from '../src/auth/service';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
