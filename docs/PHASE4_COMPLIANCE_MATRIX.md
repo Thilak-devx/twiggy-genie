@@ -31,4 +31,4 @@
 - `npm run build:frontend`: passed.
 - Browser verification: not performed.
 - Live Groq/provider verification: not performed. Agent tests mock Groq.
-- Prisma migration SQL was applied successfully with `prisma db execute`. `prisma migrate deploy` could not be verified in this Windows environment because the Prisma schema engine returned an empty error. The repository previously had no migration history, so existing deployments using `db push` need the initial migration baseline resolved before applying migrations.
+- Prisma 5.22.0 `migrate deploy` was verified against a fresh disposable SQLite database with `RUST_LOG=info`. The inherited `RUST_LOG=warn` reproduces Prisma's empty schema-engine error. The configured `prisma/dev.db` has no migration history and does not yet match the initial migration; its safe baseline procedure and results are documented in `PRISMA_MIGRATION_VERIFICATION.md`.
