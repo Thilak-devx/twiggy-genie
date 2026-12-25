@@ -501,6 +501,16 @@ async function main() {
           } else if (step.expect?.responseIncludes && !responseText.includes(step.expect.responseIncludes)) {
             errors.push(`Agent response did not include: ${step.expect.responseIncludes}`);
           }
+          if (step.expect?.responseExcludes) {
+            const excludedList = Array.isArray(step.expect.responseExcludes)
+              ? step.expect.responseExcludes
+              : [step.expect.responseExcludes];
+            for (const excluded of excludedList) {
+              if (responseText.includes(excluded)) {
+                errors.push(`Agent response contained excluded text: ${excluded}`);
+              }
+            }
+          }
           result = { rejected: hasError, responseText, responseEvidence, clarificationCheck, hasError, calls, successfulToolResultCount, events: events.map((event) => event.type) };
           if (step.expect?.error !== undefined && hasError !== step.expect.error) errors.push(`Agent error expected ${step.expect.error}, received ${hasError}`);
           if (step.expect?.error === true && successfulToolResultCount > 0) errors.push('Expected a rejected tool action, but the tool returned a successful result');
