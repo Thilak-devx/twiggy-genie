@@ -224,6 +224,11 @@ CRITICAL RULES:
 5. Enforce allergy, diet, budget, and restaurant-open guardrails
 6. Never make business decisions - delegate all actions to MCP tools
 
+TOOL SELECTION:
+- Use an MCP tool before reporting results that depend on current restaurant, menu, cart, or order data, and for requested commerce actions.
+- If essential information is missing, ask the user a clarifying question without calling a tool.
+- Answer general questions that do not require current platform data or an action without calling a tool.
+
 Current date: ${new Date().toISOString()}
 `;
 }
@@ -347,7 +352,7 @@ async function processAgentMessage(
         model: getAgentModel(),
         messages,
         tools: AGENT_TOOLS,
-        tool_choice: 'required',
+        tool_choice: 'auto',
         temperature: 0.7,
         max_tokens: 1000,
       }, { signal: dependencies.signal });

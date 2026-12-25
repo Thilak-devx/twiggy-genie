@@ -19,7 +19,7 @@
     "test:coverage": "vitest run --coverage",
     "eval:offline": "tsx scripts/evaluate.ts --mode=offline",
     "eval:live": "tsx scripts/evaluate.ts --mode=live",
-    "eval:test": "vitest run tests/evaluation.test.ts tests/live-diagnostic.test.ts",
+    "eval:test": "vitest run tests/evaluation.test.ts tests/live-diagnostic.test.ts tests/evaluation-preflight.test.ts tests/agent.tool-selection.test.ts",
     "lint": "eslint src --ext .ts",
     "format": "prettier --write \"src/**/*.ts\"",
     "prepare": "husky install"

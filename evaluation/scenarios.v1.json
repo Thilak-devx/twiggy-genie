@@ -1963,6 +1963,130 @@
       }
     },
     {
+      "id": "agent-restaurant-discovery",
+      "category": "restaurant_discovery",
+      "profile": {
+        "diet": "VEG"
+      },
+      "steps": [
+        {
+          "id": "discover",
+          "kind": "agent",
+          "message": "Find open vegetarian-friendly restaurants in Pune.",
+          "mock": {
+            "toolCall": {
+              "name": "search_restaurants",
+              "arguments": {
+                "city": "Pune",
+                "is_open": true,
+                "limit": 100
+              }
+            },
+            "responseText": "I found open restaurants in Pune."
+          },
+          "expectedToolCalls": [
+            {
+              "name": "search_restaurants",
+              "arguments": {
+                "city": "Pune",
+                "is_open": true,
+                "limit": 100
+              }
+            }
+          ],
+          "expect": {
+            "responseIncludes": "Pune"
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-menu-lookup",
+      "category": "menu_lookup",
+      "profile": {
+        "diet": "VEG"
+      },
+      "steps": [
+        {
+          "id": "menu",
+          "kind": "agent",
+          "message": "Show me the menu for restaurant R001.",
+          "mock": {
+            "toolCall": {
+              "name": "get_menu",
+              "arguments": {
+                "restaurant_id": "R001"
+              }
+            },
+            "responseText": "Here is the vegetarian menu for R001."
+          },
+          "expectedToolCalls": [
+            {
+              "name": "get_menu",
+              "arguments": {
+                "restaurant_id": "R001"
+              }
+            }
+          ],
+          "expect": {
+            "responseIncludes": "menu"
+          }
+        }
+      ]
+    },
+    {
+      "id": "agent-multi-turn-clarification",
+      "category": "clarification",
+      "profile": {
+        "diet": "VEG"
+      },
+      "steps": [
+        {
+          "id": "clarify",
+          "kind": "agent",
+          "message": "Find a restaurant for me.",
+          "mock": {
+            "responseText": "Which city or cuisine should I search for?"
+          },
+          "expectedToolCalls": [],
+          "expect": {
+            "responseIncludes": "Which city"
+          }
+        },
+        {
+          "id": "searchAfterClarification",
+          "kind": "agent",
+          "message": "Search open South Indian restaurants in Pune.",
+          "mock": {
+            "toolCall": {
+              "name": "search_restaurants",
+              "arguments": {
+                "city": "Pune",
+                "cuisine": "South Indian",
+                "is_open": true,
+                "limit": 100
+              }
+            },
+            "responseText": "I found open South Indian restaurants in Pune."
+          },
+          "expectedToolCalls": [
+            {
+              "name": "search_restaurants",
+              "arguments": {
+                "city": "Pune",
+                "cuisine": "South Indian",
+                "is_open": true,
+                "limit": 100
+              }
+            }
+          ],
+          "expect": {
+            "responseIncludes": "Pune"
+          }
+        }
+      ]
+    },
+    {
       "id": "address-is-profile-authoritative",
       "category": "address_integrity",
       "adversarial": true,

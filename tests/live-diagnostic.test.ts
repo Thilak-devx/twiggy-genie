@@ -132,6 +132,12 @@ describe('offline live diagnostic evidence', () => {
       httpStatus: 429, completionStatus: 'rate_limited',
       error: { code: 'rate_limit_exceeded', retryAfter: '8', requestReset: '8s' },
     });
+    const downstreamMcpCall = vi.fn(async () => undefined);
+    await expect((async () => {
+      evidence.assertOpen();
+      await downstreamMcpCall();
+    })()).rejects.toBeInstanceOf(DiagnosticGateError);
+    expect(downstreamMcpCall).not.toHaveBeenCalled();
     await expect(evidence.providerCall('must-not-retry', { model: 'test-model' }, async () => {
       networkInvocations += 1;
       return {};
@@ -154,6 +160,18 @@ describe('offline live diagnostic evidence', () => {
     expect(networkInvocations).toBe(0);
     expect(evidence.providerRequests).toHaveLength(1);
     expect(evidence.gateStatus).toBe('request_limit');
+  });
+
+  it('closes the run after the last permitted response so later scenarios can be marked not_run', async () => {
+    const evidence = collector({ maxProviderRequests: 1 });
+    await evidence.providerCall('last-allowed', { model: 'test-model' }, async () => ({
+      model: 'test-model', choices: [{ finish_reason: 'stop', message: { content: 'complete' } }],
+    }));
+
+    evidence.closeIfRequestBudgetExhausted();
+
+    expect(evidence.gateStatus).toBe('request_limit');
+    expect(classifyScenarioStatus({ assertionsPassed: false, expectedSecurityRejection: false, notRun: true })).toBe('not_run');
   });
 
   it('redacts personal fields and credentials from provider tool arguments and MCP results', async () => {

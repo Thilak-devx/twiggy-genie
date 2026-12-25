@@ -11,7 +11,7 @@ Twiggy Genie is a conversational food ordering demo for the AccioJob India AI Op
 - Server-calculated order preview and totals, time-limited confirmation, explicit human approval, and a separate second approval above ₹2,000.
 - Order tracking and cancellation through existing commerce capabilities.
 - Eight MCP tools over Streamable HTTP at `/mcp`, authenticated with a user's bearer token.
-- A 43-scenario evaluation corpus with actual HTTP routes and official MCP client operations in a disposable database.
+- A 46-scenario evaluation corpus with actual HTTP routes and official MCP client operations in a disposable database.
 
 The backend is the authority for ownership, cart contents, prices, safety restrictions, approval state, expiry, and order placement. The model cannot approve an order. Restaurant and dish descriptions are treated as untrusted display text.
 

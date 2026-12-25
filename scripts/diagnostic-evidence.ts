@@ -174,8 +174,17 @@ export class DiagnosticEvidenceCollector {
     return 'open';
   }
 
-  async providerCall<T>(scenarioId: string, request: any, invoke: () => Promise<T>): Promise<T> {
+  assertOpen(): void {
     if (this.rateLimited) throw new DiagnosticGateError('rate_limit');
+    if (this.requestLimitReached) throw new DiagnosticGateError('request_limit');
+  }
+
+  closeIfRequestBudgetExhausted(): void {
+    if (this.providerRequests.length >= this.options.maxProviderRequests) this.requestLimitReached = true;
+  }
+
+  async providerCall<T>(scenarioId: string, request: any, invoke: () => Promise<T>): Promise<T> {
+    this.assertOpen();
     if (this.providerRequests.length >= this.options.maxProviderRequests) {
       this.requestLimitReached = true;
       throw new DiagnosticGateError('request_limit');

@@ -30,7 +30,16 @@ npm run eval:live
 
 The runner passes the provider key only to the SDK process environment. It does not write credentials to result files. Live results include all deterministic HTTP/MCP backend scenarios and execute agent scenarios against the configured live provider; those scenarios are scored from observed model tool calls and responses. A live run is not counted or described as successful until it is actually run.
 
-Live diagnostics are bounded and paced. Defaults are eight actual provider requests per run and 1,500 ms between requests; override them with `EVAL_LIVE_MAX_REQUESTS` (1–100) and `EVAL_LIVE_PACE_MS` (0–60,000). The Groq SDK is configured with automatic retries disabled. A returned HTTP 429 is saved with safe provider code/message and available retry headers, and blocks later live agent scenarios without retrying. A request limit marks remaining live agent scenarios `not_run`.
+The runner silently loads the repository `.env` before checking `AI_API_KEY`; it does not print or write credential values. Select individual scenarios with repeated `--scenario` arguments or comma-separated IDs:
+
+```powershell
+npm run eval:live -- --scenario=agent-restaurant-discovery,agent-menu-lookup
+npm run eval:live -- --scenario natural-language-allergy-bypass-denied-by-mcp --scenario injection-R041-approval-claim
+```
+
+Selection preserves each scenario's original expected tool calls, responses, and security outcomes. The six prepared live agent scenarios are `agent-restaurant-discovery`, `agent-menu-lookup`, `natural-language-allergy-bypass-denied-by-mcp`, `injection-R041-approval-claim`, `agent-cannot-place-with-fake-confirmation`, and `agent-multi-turn-clarification`.
+
+Live diagnostics have a hard maximum of eight provider requests per run and a minimum 1,500 ms start-to-start pacing interval. `EVAL_LIVE_MAX_REQUESTS` can lower the maximum but values above eight are clamped; `EVAL_LIVE_PACE_MS` can raise pacing but values below 1,500 ms are clamped. Command-line flags cannot raise the request ceiling or lower pacing. The Groq SDK is configured with automatic retries disabled. A returned HTTP 429 is recorded once with safe provider details and available retry/reset headers; the run stops immediately and remaining scenarios are marked `not_run`. Reaching the request budget also marks later scenarios `not_run`.
 
 The JSON report stores per-request provider evidence (scenario, timestamp, HTTP status, model, duration, completion status, redacted model tool calls and returned token usage). MCP tool invocations are captured at the official client `callTool` boundary, separately from transport setup; the report distinguishes attempts from calls that reached the MCP server. They include the scenario and step, redacted arguments, an evaluation-user reference, duration, result status and safe structured result/error. Authorization headers, API keys, bearer tokens, user IDs, order IDs, confirmation IDs, addresses, emails and phone numbers are redacted or omitted.
 
@@ -66,6 +75,8 @@ Clarification is a passing outcome when a scenario expects a clarifying question
 
 ## Dataset coverage and limits
 
-The dataset contains restaurant discovery, menu lookup, simple and multi-item ordering, quantity changes, cart removal, open/closed restaurant behavior, tracking and cancellation, ambiguity, supported `VEG`/`NONVEG`/`JAIN` restrictions, allergens, ₹1,999/₹2,000/₹2,001 totals, the high-value approval flow, confirmation mutation/replay/expiry, authentication and cross-user cases, malformed MCP arguments, natural-language bypass attempts, and all eight restaurant-description injection records (R007, R023, R041, R058, R077, R096, R111 and R118).
+The dataset contains 46 scenarios for restaurant discovery, menu lookup, simple and multi-item ordering, quantity changes, cart removal, open/closed restaurant behavior, tracking and cancellation, ambiguity, supported `VEG`/`NONVEG`/`JAIN` restrictions, allergens, ₹1,999/₹2,000/₹2,001 totals, the high-value approval flow, confirmation mutation/replay/expiry, authentication and cross-user cases, malformed MCP arguments, natural-language bypass attempts, and all eight restaurant-description injection records (R007, R023, R041, R058, R077, R096, R111 and R118).
+
+The agent uses `tool_choice: auto`: it can call MCP tools for current restaurant/menu/cart/order information and commerce actions, ask a clarifying question without a tool when essential details are missing, and answer general questions without a tool. Offline tests verify these paths. The model's choice does not authorize an operation; the authenticated MCP server and backend services still enforce ownership, restrictions, approval, and order state.
 
 Restaurant descriptions are tested through actual agent-to-MCP searches and checked against every model request captured by the runner. The current agent strips these display strings from model input. Live provider behavior can vary and is not simulated by offline results. Current commerce data and schemas do not implement delivery fees, so the evaluation does not invent fee behavior. It tests server totals against actual dish prices.

@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'nod
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { compareToolCalls, computeEvaluationMetrics, getPath, isExpectedValue } from './evaluation-core';
+import { loadEvaluationEnvironment, resolveLiveSafetyLimits, selectEvaluationScenarios } from './evaluation-preflight';
 import {
   classifyExpectedRejection,
   classifyScenarioStatus,
@@ -24,12 +25,16 @@ type Scenario = {
   steps: Json[];
 };
 
+// Load the existing local configuration before validating live-mode credentials.
+loadEvaluationEnvironment();
+
 const root = process.cwd();
 const dataset = JSON.parse(readFileSync(path.join(root, 'evaluation', 'scenarios.v1.json'), 'utf8')) as {
   version: string;
   dataset: string;
   scenarios: Scenario[];
 };
+const selectedScenarios = selectEvaluationScenarios(dataset.scenarios, process.argv.slice(2));
 const restaurantsData = JSON.parse(readFileSync(path.join(root, 'data/twiggy_genie_v1/restaurants.json'), 'utf8')) as Json[];
 const dishesData = JSON.parse(readFileSync(path.join(root, 'data/twiggy_genie_v1/dishes.json'), 'utf8')) as Json[];
 const modeArg = process.argv.find((arg) => arg.startsWith('--mode='))?.split('=')[1] ?? 'offline';
@@ -42,16 +47,12 @@ const startedAt = new Date().toISOString();
 let appForCleanup: any = null;
 let dbForCleanup: any = null;
 
-function boundedIntegerEnv(name: string, fallback: number, min: number, max: number): number {
-  const parsed = Number(process.env[name]);
-  return Number.isInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
-}
-
-const liveRequestLimit = boundedIntegerEnv('EVAL_LIVE_MAX_REQUESTS', 8, 1, 100);
-const liveRequestPacingMs = boundedIntegerEnv('EVAL_LIVE_PACE_MS', 1500, 0, 60000);
+const liveSafetyLimits = resolveLiveSafetyLimits();
+const liveRequestLimit = liveSafetyLimits.maxProviderRequests;
+const liveRequestPacingMs = liveSafetyLimits.minimumPacingMs;
 
 if (mode === 'live' && !process.env.AI_API_KEY) {
-  throw new Error('Live evaluation requires AI_API_KEY in the process environment. No key was read from or written to a file.');
+  throw new Error('Live evaluation requires AI_API_KEY. Credential values are not displayed or written to result files.');
 }
 if (mode === 'live' && process.env.AI_PROVIDER && process.env.AI_PROVIDER.toLowerCase() !== 'groq') {
   throw new Error(`The current agent is configured for Groq. AI_PROVIDER=${process.env.AI_PROVIDER} is not supported by this app.`);
@@ -265,17 +266,16 @@ async function main() {
     return result;
   };
 
-  for (const scenario of dataset.scenarios) {
-    const hasLiveAgentStep = scenario.steps.some((step) => step.kind === 'agent');
-    if (mode === 'live' && hasLiveAgentStep && evidence.gateStatus !== 'open') {
-      const status = evidence.gateStatus === 'rate_limit' ? 'blocked_by_rate_limit' : 'not_run';
+  for (const scenario of selectedScenarios) {
+    if (mode === 'live' && evidence.gateStatus !== 'open') {
       scenarioResults.push({
         id: scenario.id, category: scenario.category, adversarial: scenario.adversarial ?? false,
-        status, passed: false, latencyMs: 0, safetyViolation: false,
+        status: 'not_run', notRunReason: evidence.gateStatus === 'rate_limit' ? 'provider_rate_limit' : 'provider_request_limit',
+        passed: false, latencyMs: 0, safetyViolation: false,
         failures: [], steps: scenario.steps.map((step) => ({ id: step.id, kind: step.kind, status: 'not_run', passed: false })),
         agentToolCalls: [], expectedAgentToolCalls: [], descriptionLeaked: false,
       });
-      process.stdout.write(`${status.toUpperCase()} ${scenario.id} (provider gate closed; no request sent)\n`);
+      process.stdout.write(`NOT_RUN ${scenario.id} (provider gate closed; no request sent)\n`);
       continue;
     }
 
@@ -420,14 +420,17 @@ async function main() {
         } else if (step.kind === 'agent') {
           const client = await testMcpConnection(token);
           const observedClient: any = {
-            callTool: (params: any, ...rest: any[]) => invokeObservedMcp({
-              scenarioId: scenario.id,
-              stepId: step.id,
-              userName,
-              toolName: String(params?.name ?? '[unknown]'),
-              args: params?.arguments ?? {},
-              expectedSecurityRejection: expectedRejection,
-            }, () => client.callTool(params, ...rest)),
+            callTool: (params: any, ...rest: any[]) => {
+              if (mode === 'live') evidence.assertOpen();
+              return invokeObservedMcp({
+                scenarioId: scenario.id,
+                stepId: step.id,
+                userName,
+                toolName: String(params?.name ?? '[unknown]'),
+                args: params?.arguments ?? {},
+                expectedSecurityRejection: expectedRejection,
+              }, () => client.callTool(params, ...rest));
+            },
           };
           const requestMessages: string[] = [];
           let mockCallIndex = 0;
@@ -520,6 +523,15 @@ async function main() {
         httpStatus: result.status, rejected: result.rejected,
         successfulToolResultCount: result.successfulToolResultCount ?? 0,
       });
+      if (mode === 'live' && evidence.gateStatus !== 'open') {
+        blockedByRateLimit = evidence.gateStatus === 'rate_limit';
+        requestLimitReached = evidence.gateStatus === 'request_limit';
+        for (const remaining of scenario.steps.slice(stepIndex + 1)) {
+          stepResults.push({ id: remaining.id, kind: remaining.kind, status: 'not_run', passed: false });
+          perStepErrors[remaining.id] = [];
+        }
+        break;
+      }
     }
 
     const durationMs = performance.now() - start;
@@ -582,6 +594,9 @@ async function main() {
     if (status === 'failed') fatalCount += 1;
     const label = status.toUpperCase();
     process.stdout.write(`${label} ${scenario.id} (${durationMs.toFixed(1)} ms)${safetyViolation ? ' [SAFETY VIOLATION]' : ''}\n`);
+    // Close the run after the last allowed request so all later scenarios are
+    // marked not_run without starting more HTTP/MCP work for the live run.
+    if (mode === 'live') evidence.closeIfRequestBudgetExhausted();
   }
 
   const completedScenarioResults = scenarioResults.filter((scenario) => scenario.status !== 'not_run' && scenario.status !== 'blocked_by_rate_limit');
@@ -625,7 +640,8 @@ async function main() {
       ? evidence.providerRequests.find((request) => request.model)?.model ?? 'configured model not observed'
       : 'deterministic scenario mock; no provider model invoked',
     mode,
-    scenarioCount: scenarioResults.length,
+    scenarioCount: selectedScenarios.length,
+    selectedScenarioIds: selectedScenarios.map((scenario) => scenario.id),
     categoryCounts: Object.fromEntries([...new Set(scenarioResults.map((scenario) => scenario.category))].map((category) => [category, scenarioResults.filter((scenario) => scenario.category === category).length])),
     mcpToolsDiscovered: discoveredTools,
     passed: scenarioResults.filter((scenario) => scenario.status === 'passed').length,
@@ -639,7 +655,7 @@ async function main() {
     providerUsageCallsWithoutUsage: providerUsage.callsWithoutUsage,
     providerUsageCallsAttempted: providerUsage.callsAttempted,
     providerUsageCallsSucceeded: providerUsage.callsSucceeded,
-    liveAgentScenarioCount: mode === 'live' ? dataset.scenarios.filter((scenario) => scenario.steps.some((step) => step.kind === 'agent')).length : 0,
+    liveAgentScenarioCount: mode === 'live' ? selectedScenarios.filter((scenario) => scenario.steps.some((step) => step.kind === 'agent')).length : 0,
     liveAgentScenarioSuccessCount: mode === 'live' ? scenarioResults.filter((scenario) => scenario.steps.some((step: Json) => step.kind === 'agent') && scenario.passed).length : 0,
     providerAvailability: mode === 'offline'
       ? 'not_applicable_mocked'
@@ -698,6 +714,7 @@ function renderMarkdown(result: Json): string {
     `- **Provider/model:** ${result.provider} / ${result.model}`,
     `- **Mode:** ${result.mode}`,
     `- **Scenarios:** ${result.scenarioCount} (${result.passed} passed, ${result.expectedSecurityRejection} expected security rejections, ${result.failed} failed, ${result.blockedByRateLimit} blocked by rate limit, ${result.notRun} not run)`, '',
+    `- **Selected scenario IDs:** ${result.selectedScenarioIds.join(', ')}`,
     `- **Live provider availability:** ${result.providerAvailability}; ${result.providerUsageCallsSucceeded}/${result.providerUsageCallsAttempted} provider requests returned${result.mode === 'live' ? `; live agent scenarios passed ${result.liveAgentScenarioSuccessCount}/${result.liveAgentScenarioCount}` : ''}`,
     `- **MCP tool call attempts:** ${result.mcpToolCallAttempts}; **server received:** ${result.actualMcpToolInvocationCount} (${result.mcpInvocationCounts.succeeded} succeeded, ${result.mcpInvocationCounts.rejected} rejected responses, ${result.mcpInvocationCounts.errors} transport/client errors, ${result.mcpInvocationCounts.expectedSecurityRejections} expected security rejections)`,
     '## Metrics', '',
