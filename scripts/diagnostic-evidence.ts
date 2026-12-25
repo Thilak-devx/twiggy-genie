@@ -275,7 +275,7 @@ export class DiagnosticEvidenceCollector {
       error: null,
     };
     this.providerRequests.push(evidence);
-    const windowEntry = { startedAt, reservedTokens: estimate.reservedTokens };
+    const windowEntry = { startedAt, reservedTokens: estimate.reservedTokens, reconciled: false };
     this.tokenWindow.push(windowEntry);
     this.totalAccountedTokens += estimate.reservedTokens;
 
@@ -290,12 +290,18 @@ export class DiagnosticEvidenceCollector {
         input: tokenNumber(completion?.usage?.prompt_tokens, completion?.usage?.input_tokens),
         output: tokenNumber(completion?.usage?.completion_tokens, completion?.usage?.output_tokens),
       };
-      if (evidence.tokenUsage.input !== null && evidence.tokenUsage.output !== null) {
+      if (
+        evidence.tokenUsage.input !== null &&
+        evidence.tokenUsage.output !== null &&
+        !windowEntry.reconciled
+      ) {
         const actual = evidence.tokenUsage.input + evidence.tokenUsage.output;
-        const accounted = Math.max(estimate.reservedTokens, actual);
-        this.totalAccountedTokens += accounted - windowEntry.reservedTokens;
+        const accounted = Math.max(0, actual);
+        const delta = accounted - windowEntry.reservedTokens;
         windowEntry.reservedTokens = accounted;
         evidence.tokenBudget.accountedTokens = accounted;
+        this.totalAccountedTokens = Math.max(0, this.totalAccountedTokens + delta);
+        windowEntry.reconciled = true;
         const currentWindowTokens = this.tokenWindow.reduce((sum, entry) => sum + entry.reservedTokens, 0);
         if (currentWindowTokens > tokenBudget) {
           this.tokenBudgetReached = true;
