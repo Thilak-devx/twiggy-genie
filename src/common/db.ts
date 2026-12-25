@@ -10,6 +10,11 @@ export const ALLERGENS = [
 
 export type Allergen = typeof ALLERGENS[number];
 
+export interface AllergenMetadata {
+  known: boolean;
+  allergens: Allergen[];
+}
+
 // Diet constants
 export const DIETS = ['VEG', 'NONVEG', 'JAIN'] as const;
 export type Diet = typeof DIETS[number];
@@ -35,14 +40,26 @@ export type ConfirmationStatus = typeof CONFIRMATION_STATUSES[number];
 /**
  * Parse allergens JSON string to array
  */
-export function parseAllergens(json: string | null | undefined): Allergen[] {
-  if (!json) return [];
+export function parseAllergenMetadata(value: unknown): AllergenMetadata {
+  if (typeof value !== 'string' || !value.trim()) return { known: false, allergens: [] };
   try {
-    const parsed = JSON.parse(json);
-    return Array.isArray(parsed) ? parsed.filter(a => ALLERGENS.includes(a as Allergen)) : [];
+    const parsed: unknown = JSON.parse(value);
+    if (!Array.isArray(parsed)) return { known: false, allergens: [] };
+    const normalized: Allergen[] = [];
+    for (const item of parsed) {
+      if (typeof item !== 'string') return { known: false, allergens: [] };
+      const allergen = item.toUpperCase();
+      if (!ALLERGENS.includes(allergen as Allergen)) return { known: false, allergens: [] };
+      if (!normalized.includes(allergen as Allergen)) normalized.push(allergen as Allergen);
+    }
+    return { known: true, allergens: normalized };
   } catch {
-    return [];
+    return { known: false, allergens: [] };
   }
+}
+
+export function parseAllergens(json: string | null | undefined): Allergen[] {
+  return parseAllergenMetadata(json).allergens;
 }
 
 /**
@@ -61,6 +78,12 @@ export function parseDiet(str: string | null | undefined): Diet {
   return DIETS.includes(upper as Diet) ? upper as Diet : 'VEG';
 }
 
+export function parseDietStrict(value: unknown): Diet | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.toUpperCase();
+  return DIETS.includes(normalized as Diet) ? normalized as Diet : undefined;
+}
+
 /**
  * Validate and normalize veg type string
  */
@@ -68,6 +91,12 @@ export function parseVegType(str: string | null | undefined): VegType {
   if (!str) return 'VEG';
   const upper = str.toUpperCase();
   return VEG_TYPES.includes(upper as VegType) ? upper as VegType : 'VEG';
+}
+
+export function parseVegTypeStrict(value: unknown): VegType | undefined {
+  if (typeof value !== 'string') return undefined;
+  const normalized = value.toUpperCase();
+  return VEG_TYPES.includes(normalized as VegType) ? normalized as VegType : undefined;
 }
 
 /**
@@ -103,14 +132,17 @@ export function parseConfirmationStatus(str: string | null | undefined): Confirm
 export function checkDietCompatibility(userDiet: Diet, dishVegType: VegType, dishJainFriendly: boolean): { allowed: boolean; reason?: string } {
   switch (userDiet) {
     case 'VEG':
-      if (dishVegType === 'NONVEG') {
-        return { allowed: false, reason: 'Non-vegetarian dish not allowed for vegetarian diet' };
+      if (dishVegType !== 'VEG') {
+        return { allowed: false, reason: 'Non-vegetarian or unverified dish is not allowed for vegetarian diet' };
       }
       return { allowed: true };
 
     case 'JAIN':
       if (dishVegType === 'NONVEG') {
         return { allowed: false, reason: 'Non-vegetarian dish not allowed for Jain diet' };
+      }
+      if (dishVegType !== 'VEG') {
+        return { allowed: false, reason: 'Egg or unverified dish is not allowed for Jain diet' };
       }
       if (!dishJainFriendly) {
         return { allowed: false, reason: 'Dish not Jain-friendly' };

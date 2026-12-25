@@ -56,28 +56,30 @@ const SearchRestaurantsInputSchema = z.object({
   is_open: z.boolean().optional(),
   limit: z.number().int().positive().max(100).default(20).optional(),
   offset: z.number().int().nonnegative().default(0).optional(),
-});
+}).strict();
 
 const GetMenuInputSchema = z.object({
   restaurant_id: z.string().regex(/^R\d{3}$/, 'Invalid restaurant ID format'),
-});
+}).strict();
 
 const AddToCartInputSchema = z.object({
   dish_id: z.string().regex(/^D\d{4}$/, 'Invalid dish ID format'),
   quantity: z.number().int().positive().max(100).default(1),
-});
+}).strict();
+
+const ViewCartInputSchema = z.object({}).strict();
 
 const PlaceOrderInputSchema = z.object({
   confirmation_id: z.string().uuid('Invalid confirmation ID format'),
-});
+}).strict();
 
 const TrackOrderInputSchema = z.object({
   order_id: z.string().uuid('Invalid order ID format'),
-});
+}).strict();
 
 const CancelOrderInputSchema = z.object({
   order_id: z.string().uuid('Invalid order ID format'),
-});
+}).strict();
 
 // ============================================
 // JSON Schema Definitions for MCP Tool Registration
@@ -228,7 +230,6 @@ function toMcpError(error: unknown): { code: string; message: string; details?: 
     return {
       code: 'VALIDATION_ERROR',
       message: 'Invalid input',
-      details: { errors: error.errors.map((e) => `${e.path.join('.')}: ${e.message}`) },
     };
   }
   if (error instanceof McpError) {
@@ -237,7 +238,7 @@ function toMcpError(error: unknown): { code: string; message: string; details?: 
   if (error instanceof Error) {
     return {
       code: 'INTERNAL_ERROR',
-      message: error.message,
+      message: 'Internal tool error',
     };
   }
   return {
@@ -285,6 +286,7 @@ async function handleAddToCart(args: unknown, context: ToolContext): Promise<Cal
 }
 
 async function handleViewCart(args: unknown, context: ToolContext): Promise<CallToolResult> {
+  ViewCartInputSchema.parse(args);
   const cart = await getOrCreateActiveCart(context.userId);
   const result = {
     cart_id: cart.id,
@@ -304,6 +306,7 @@ async function handleViewCart(args: unknown, context: ToolContext): Promise<Call
 async function handlePreviewOrder(args: unknown, context: ToolContext): Promise<CallToolResult> {
   const input = z
     .object({ budget: z.number().int().positive().max(100000).optional() })
+    .strict()
     .parse(args);
   const result = await previewOrder(context.userId, { budget: input.budget });
   return { content: [{ type: 'text', text: JSON.stringify({
@@ -321,6 +324,7 @@ async function handlePreviewOrder(args: unknown, context: ToolContext): Promise<
 async function handlePlaceOrder(args: unknown, context: ToolContext): Promise<CallToolResult> {
   const input = z
     .object({ confirmation_id: z.string().uuid() })
+    .strict()
     .parse(args);
   const result = await placeOrder(context.userId, {
     confirmationId: input.confirmation_id,
@@ -401,13 +405,16 @@ export function createMcpServer(): Server {
     }
 
     const handler = TOOL_HANDLERS[name];
-    if (!handler) {
+    if (!Object.hasOwn(TOOL_HANDLERS, name) || !handler) {
       throw new McpError('METHOD_NOT_FOUND', `Unknown tool: ${name}`);
     }
 
-    // Let errors propagate - the MCP SDK converts thrown errors into JSON-RPC
-    // error responses, which causes the client promise to reject (as tests expect).
-    return await handler(args, { userId });
+    try {
+      return await handler(args, { userId });
+    } catch (error) {
+      const safe = toMcpError(error);
+      throw new McpError(safe.code, safe.message, safe.details);
+    }
   });
 
   return server;
@@ -416,15 +423,6 @@ export function createMcpServer(): Server {
 // ============================================
 // Fastify MCP Route Registration
 // ============================================
-
-let mcpServerInstance: ReturnType<typeof createMcpServer> | null = null;
-
-export function getMcpServer(): ReturnType<typeof createMcpServer> {
-  if (!mcpServerInstance) {
-    mcpServerInstance = createMcpServer();
-  }
-  return mcpServerInstance;
-}
 
 function createStatelessTransport(): StreamableHTTPServerTransport {
   // Stateless mode: one transport handles exactly one request. A new transport
@@ -437,8 +435,6 @@ function createStatelessTransport(): StreamableHTTPServerTransport {
 }
 
 export async function registerMcpRoutes(app: FastifyInstance): Promise<void> {
-  const mcpServer = getMcpServer();
-
   // MCP endpoint with Bearer auth
   // Let Fastify parse the JSON body normally, then pass it to the transport as parsedBody.
   // This avoids the body stream being consumed before the transport can read it.
@@ -471,14 +467,13 @@ export async function registerMcpRoutes(app: FastifyInstance): Promise<void> {
       // can access the authenticated userId via AsyncLocalStorage
       const context = { userId };
       return mcpContextStorage.run(context, async () => {
-        // Each request gets its own stateless transport. Before connecting, reset
-        // the Server's internal transport reference so connect() can be called again.
-        // The MCP SDK's Server.connect() throws if already connected to a transport.
-        (mcpServer as any)._transport = undefined;
+        // A server and transport are scoped to one authenticated HTTP request.
+        // Sharing the SDK Server's mutable transport across concurrent users can
+        // route requests through the wrong transport/context.
+        const mcpServer = createMcpServer();
         const transport = createStatelessTransport();
-        await mcpServer.connect(transport);
-
         try {
+          await mcpServer.connect(transport);
           // POST requests have a JSON body; GET/DELETE do not.
           // Pass parsedBody so the transport uses it directly instead of
           // trying to re-read from request.raw (whose stream may be consumed).
@@ -486,28 +481,19 @@ export async function registerMcpRoutes(app: FastifyInstance): Promise<void> {
           await transport.handleRequest(request.raw, reply.raw, parsedBody);
         } catch (error) {
           const err = error as Error;
-          request.log.error({ err, stack: err.stack }, 'MCP transport error');
+          request.log.error({ err }, 'MCP transport error');
           if (!reply.sent) {
             return reply.code(500).send({
               code: 'INTERNAL_ERROR',
-              message: err.message,
-              stack: err.stack,
+              message: 'MCP request failed',
             });
           }
         } finally {
-          await transport.close();
-          (mcpServer as any)._transport = undefined;
+          await mcpServer.close().catch(() => undefined);
+          await transport.close().catch(() => undefined);
         }
       });
     },
-  });
-
-  // Cleanup on shutdown
-  app.addHook('onClose', async () => {
-    if (mcpServerInstance) {
-      await mcpServerInstance.close();
-      mcpServerInstance = null;
-    }
   });
 }
 

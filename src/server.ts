@@ -74,7 +74,7 @@ export async function buildApp() {
     // Default internal error
     return reply.code(500).send({
       code: 'INTERNAL_ERROR',
-      message: process.env.NODE_ENV === 'production' ? 'Internal server error' : error.message,
+      message: 'Internal server error',
     });
   });
 

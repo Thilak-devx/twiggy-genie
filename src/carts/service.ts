@@ -8,7 +8,7 @@ import prisma from '../common/prisma';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { Errors } from '../common/errors';
 import { AddToCartOutput, UpdateCartItemOutput } from '../common/validation';
-import { parseAllergens, parseDiet, parseVegType, stringifyAllergens, checkDietCompatibility, checkAllergenConflict, Diet, Allergen, VegType } from '../common/db';
+import { parseAllergens, parseAllergenMetadata, parseDietStrict, parseVegType, parseVegTypeStrict, checkDietCompatibility, checkAllergenConflict, Diet, Allergen, VegType } from '../common/db';
 
 export interface CartItemData {
   id: string;
@@ -35,6 +35,25 @@ export interface CartData {
   itemCount: number;
   createdAt: Date;
   updatedAt: Date;
+}
+
+function assertDishCompatibleWithProfile(
+  profile: { diet: string; allergens: string },
+  dish: { id: string; name: string; vegType: string; jainFriendly: boolean; allergens: string },
+): void {
+  const diet = parseDietStrict(profile.diet);
+  const profileAllergenMetadata = parseAllergenMetadata(profile.allergens);
+  const dishVegType = parseVegTypeStrict(dish.vegType);
+  const dishAllergenMetadata = parseAllergenMetadata(dish.allergens);
+  if (!diet || !profileAllergenMetadata.known || !dishVegType || !dishAllergenMetadata.known) {
+    throw Errors.guardrailMetadataUnavailable();
+  }
+
+  const dietCheck = checkDietCompatibility(diet, dishVegType, dish.jainFriendly);
+  if (!dietCheck.allowed) throw Errors.dietConflict(diet, dish.id, dish.name, dishVegType);
+
+  const allergenCheck = checkAllergenConflict(profileAllergenMetadata.allergens, dishAllergenMetadata.allergens);
+  if (!allergenCheck.allowed) throw Errors.allergenConflict(allergenCheck.conflicts[0], dish.id, dish.name);
 }
 
 /**
@@ -133,6 +152,8 @@ export async function addToCart(userId: string, input: AddToCartOutput): Promise
     throw Errors.profileNotFound(userId);
   }
 
+  assertDishCompatibleWithProfile(profile, dish);
+
   // Get or create active cart
   let cart = await prisma.cart.findFirst({
     where: { userId, status: { in: ['ACTIVE', 'PREVIEWED'] } },
@@ -146,6 +167,10 @@ export async function addToCart(userId: string, input: AddToCartOutput): Promise
     });
   }
 
+  // A profile may have changed since earlier turns. Refuse to extend a cart
+  // that no longer satisfies its current server-side restrictions.
+  if (cart.items.length > 0) await validateCartForOrder(userId, cart.id);
+
   // Validate restaurant consistency
   if (cart.restaurantId && cart.restaurantId !== dish.restaurantId) {
     throw Errors.wrongRestaurant(cart.restaurantId, dish.restaurantId);
@@ -154,24 +179,6 @@ export async function addToCart(userId: string, input: AddToCartOutput): Promise
   // Validate restaurant is open
   if (!dish.restaurant.isOpen) {
     throw Errors.restaurantClosed(dish.restaurantId, dish.restaurant.name);
-  }
-
-  // Parse profile data
-  const userDiet = parseDiet(profile.diet);
-  const userAllergens = parseAllergens(profile.allergens);
-  const dishVegType = parseVegType(dish.vegType);
-  const dishAllergens = parseAllergens(dish.allergens);
-
-  // Guardrail: Diet check
-  const dietCheck = checkDietCompatibility(userDiet, dishVegType, dish.jainFriendly);
-  if (!dietCheck.allowed) {
-    throw Errors.dietConflict(userDiet, dishId, dish.name, dishVegType);
-  }
-
-  // Guardrail: Allergen check
-  const allergenCheck = checkAllergenConflict(userAllergens, dishAllergens);
-  if (!allergenCheck.allowed) {
-    throw Errors.allergenConflict(allergenCheck.conflicts[0], dishId, dish.name);
   }
 
   // Add or update cart item
@@ -221,6 +228,7 @@ export async function updateCartItem(userId: string, input: UpdateCartItemOutput
   if (quantity === 0) {
     await prisma.cartItem.delete({ where: { id: cartItem.id } });
   } else {
+    await validateCartForOrder(userId, cart.id);
     await prisma.cartItem.update({
       where: { id: cartItem.id },
       data: { quantity },
@@ -291,8 +299,10 @@ export async function validateCartForOrder(
     throw Errors.profileNotFound(userId);
   }
 
-  const userDiet = parseDiet(profile.diet);
-  const userAllergens = parseAllergens(profile.allergens);
+  const userDiet = parseDietStrict(profile.diet);
+  const profileAllergenMetadata = parseAllergenMetadata(profile.allergens);
+  if (!userDiet || !profileAllergenMetadata.known) throw Errors.guardrailMetadataUnavailable();
+  const userAllergens = profileAllergenMetadata.allergens;
 
   // Re-validate all items against current profile
   for (const item of cart.items) {
@@ -308,20 +318,7 @@ export async function validateCartForOrder(
       throw Errors.wrongRestaurant(cart.restaurantId ?? '', dish.restaurantId);
     }
 
-    const dishVegType = parseVegType(dish.vegType);
-    const dishAllergens = parseAllergens(dish.allergens);
-
-    // Diet check
-    const dietCheck = checkDietCompatibility(userDiet, dishVegType, dish.jainFriendly);
-    if (!dietCheck.allowed) {
-      throw Errors.dietConflict(userDiet, dish.id, dish.name, dishVegType);
-    }
-
-    // Allergen check
-    const allergenCheck = checkAllergenConflict(userAllergens, dishAllergens);
-    if (!allergenCheck.allowed) {
-      throw Errors.allergenConflict(allergenCheck.conflicts[0], dish.id, dish.name);
-    }
+    assertDishCompatibleWithProfile(profile, dish);
   }
 
   return { 

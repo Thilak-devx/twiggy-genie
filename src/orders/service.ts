@@ -8,7 +8,7 @@ import prisma from '../common/prisma';
 import { Errors } from '../common/errors';
 import { validateCartForOrder, getOrCreateActiveCartForPreview } from '../carts/service';
 import { ApproveConfirmationInput, PreviewOrderInput, PlaceOrderInput } from '../common/validation';
-import { parseAllergens, parseDiet, parseVegType, checkBudget, Diet, Allergen, VegType } from '../common/db';
+import { checkBudget } from '../common/db';
 
 // Configuration from environment
 const CONFIRMATION_EXPIRY_MINUTES = parseInt(process.env.CONFIRMATION_EXPIRY_MINUTES || '10', 10);
@@ -140,8 +140,11 @@ export async function previewOrder(userId: string, input: PreviewOrderInput = {}
   );
 
   // Check budget (use intent budget if provided, else profile default)
+  // A per-order budget is an existing user-facing option. Regardless of the
+  // supplied cap, the mandatory high-value approval threshold below is derived
+  // from the server-calculated total and cannot be overridden by the model.
   const budget = input.budget ?? profile.defaultBudget;
-  const budgetCheck = checkBudget(budget, validatedCart.total);
+  const budgetCheck = checkBudget(budget ?? null, validatedCart.total);
   if (!budgetCheck.allowed) {
     throw Errors.budgetExceeded(budget!, validatedCart.total);
   }

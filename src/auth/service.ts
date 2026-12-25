@@ -205,18 +205,8 @@ export async function getUserById(userId: string) {
  * Create or update profile for user
  */
 export async function upsertProfile(userId: string, input: ProfileUpdateInput) {
-  // For create, we need required fields; for update, only provided fields
-  const createData: any = {
-    userId,
-    address: input.address,
-    lat: input.lat,
-    lng: input.lng,
-    diet: input.diet ?? 'VEG',
-    allergens: stringifyAllergens((input.allergens as Allergen[]) ?? []),
-    defaultBudget: input.defaultBudget ?? null,
-  };
-
-  const updateData: any = {};
+  const existing = await prisma.profile.findUnique({ where: { userId }, select: { id: true } });
+  const updateData: import('@prisma/client').Prisma.ProfileUpdateInput = {};
   if (input.address !== undefined) updateData.address = input.address;
   if (input.lat !== undefined) updateData.lat = input.lat;
   if (input.lng !== undefined) updateData.lng = input.lng;
@@ -224,10 +214,23 @@ export async function upsertProfile(userId: string, input: ProfileUpdateInput) {
   if (input.allergens !== undefined) updateData.allergens = stringifyAllergens(input.allergens as Allergen[]);
   if (input.defaultBudget !== undefined) updateData.defaultBudget = input.defaultBudget;
 
-  return prisma.profile.upsert({
-    where: { userId },
-    create: createData,
-    update: updateData,
+  if (existing) {
+    return prisma.profile.update({ where: { userId }, data: updateData });
+  }
+
+  if (input.address === undefined || input.lat === undefined || input.lng === undefined) {
+    throw Errors.validationError('Address and coordinates are required to create a profile');
+  }
+  return prisma.profile.create({
+    data: {
+      userId,
+      address: input.address,
+      lat: input.lat,
+      lng: input.lng,
+      diet: input.diet ?? 'VEG',
+      allergens: stringifyAllergens((input.allergens as Allergen[]) ?? []),
+      defaultBudget: input.defaultBudget ?? null,
+    },
   });
 }
 

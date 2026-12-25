@@ -27,6 +27,7 @@ export const ErrorCodes = {
   // Business Logic - Guardrails
   ALLERGEN_CONFLICT: 'ALLERGEN_CONFLICT',
   DIET_CONFLICT: 'DIET_CONFLICT',
+  GUARDRAIL_METADATA_UNAVAILABLE: 'GUARDRAIL_METADATA_UNAVAILABLE',
   BUDGET_EXCEEDED: 'BUDGET_EXCEEDED',
   RESTAURANT_CLOSED: 'RESTAURANT_CLOSED',
   INVALID_CONFIRMATION: 'INVALID_CONFIRMATION',
@@ -131,6 +132,14 @@ export const Errors = {
       ErrorCodes.DIET_CONFLICT,
       `Dish incompatible with diet: ${diet}`,
       { diet, dishId, dishName, dishVegType },
+      409
+    ),
+
+  guardrailMetadataUnavailable: () =>
+    new AppError(
+      ErrorCodes.GUARDRAIL_METADATA_UNAVAILABLE,
+      'Dietary or allergen safety metadata is unavailable. Choose another dish or correct the profile.',
+      undefined,
       409
     ),
 

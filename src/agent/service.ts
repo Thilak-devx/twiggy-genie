@@ -392,7 +392,7 @@ async function processAgentMessage(
             if (dependencies.signal?.aborted) return;
             yield {
               type: 'error',
-              content: err.message || 'Tool call failed',
+              content: 'The requested action could not be completed.',
             };
           }
         }
@@ -407,7 +407,7 @@ async function processAgentMessage(
       if (dependencies.signal?.aborted) return;
       yield {
         type: 'error',
-        content: err.message || 'Tool call failed',
+        content: 'The assistant could not complete that request.',
       };
     } finally {
       if (ownsClient && client) {

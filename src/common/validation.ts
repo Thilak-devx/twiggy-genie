@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { Errors } from './errors';
 
 // ============================================
 // ENUM SCHEMAS (matching Prisma enums)
@@ -42,12 +43,12 @@ export const RegisterSchema = z.object({
   diet: DietSchema.optional(),
   allergens: z.array(AllergenSchema).default([]).optional(),
   defaultBudget: z.number().int().positive().max(100000).optional(),
-});
+}).strict();
 
 export const LoginSchema = z.object({
   email: z.string().email('Invalid email format'),
   password: z.string().min(1, 'Password required'),
-});
+}).strict();
 
 export const AuthTokensSchema = z.object({
   accessToken: z.string(),
@@ -68,9 +69,9 @@ export const ProfileCreateSchema = z.object({
   diet: DietSchema.default('VEG'),
   allergens: z.array(AllergenSchema).default([]),
   defaultBudget: z.number().int().positive().max(100000).optional(),
-});
+}).strict();
 
-export const ProfileUpdateSchema = ProfileCreateSchema.partial();
+export const ProfileUpdateSchema = ProfileCreateSchema.partial().strict();
 
 export type ProfileCreateInput = z.infer<typeof ProfileCreateSchema>;
 export type ProfileUpdateInput = z.infer<typeof ProfileUpdateSchema>;
@@ -86,7 +87,7 @@ export const RestaurantSearchSchema = z.object({
   isOpen: z.boolean().optional().default(true),
   limit: z.number().int().positive().max(100).default(20).optional(),
   offset: z.number().int().nonnegative().default(0).optional(),
-});
+}).strict();
 
 export type RestaurantSearchInput = z.infer<typeof RestaurantSearchSchema>;
 
@@ -97,12 +98,12 @@ export type RestaurantSearchInput = z.infer<typeof RestaurantSearchSchema>;
 export const AddToCartSchema = z.object({
   dishId: z.string().regex(/^D\d{4}$/, 'Invalid dish ID format'),
   quantity: z.number().int().positive().max(100).default(1),
-});
+}).strict();
 
 export const UpdateCartItemSchema = z.object({
   dishId: z.string().regex(/^D\d{4}$/, 'Invalid dish ID format'),
   quantity: z.number().int().nonnegative().max(100), // 0 = remove
-});
+}).strict();
 
 export type AddToCartInput = z.infer<typeof AddToCartSchema>;
 export type AddToCartOutput = z.output<typeof AddToCartSchema>;
@@ -116,15 +117,15 @@ export type UpdateCartItemOutput = z.output<typeof UpdateCartItemSchema>;
 export const PreviewOrderSchema = z.object({
   // Optional budget override for this specific order
   budget: z.number().int().positive().max(100000).optional(),
-});
+}).strict();
 
 export const PlaceOrderSchema = z.object({
   confirmationId: z.string().uuid('Invalid confirmation ID format'),
-});
+}).strict();
 
 export const ApproveConfirmationSchema = z.object({
   stage: z.enum(['INITIAL', 'HIGH_VALUE']),
-});
+}).strict();
 
 export type PreviewOrderInput = z.infer<typeof PreviewOrderSchema>;
 export type PlaceOrderInput = z.infer<typeof PlaceOrderSchema>;
@@ -139,32 +140,32 @@ export const McpSearchRestaurantsSchema = z.object({
   cuisine: z.string().optional(),
   price_band: z.number().int().min(1).max(3).optional(),
   is_open: z.boolean().optional(),
-});
+}).strict();
 
 export const McpGetMenuSchema = z.object({
   restaurant_id: z.string().regex(/^R\d{3}$/, 'Invalid restaurant ID format'),
-});
+}).strict();
 
 export const McpAddToCartSchema = z.object({
   dish_id: z.string().regex(/^D\d{4}$/, 'Invalid dish ID format'),
   quantity: z.number().int().positive().max(100).default(1),
-});
+}).strict();
 
-export const McpViewCartSchema = z.object({});
+export const McpViewCartSchema = z.object({}).strict();
 
-export const McpPreviewOrderSchema = z.object({});
+export const McpPreviewOrderSchema = z.object({}).strict();
 
 export const McpPlaceOrderSchema = z.object({
   confirmation_id: z.string().uuid('Invalid confirmation ID format'),
-});
+}).strict();
 
 export const McpTrackOrderSchema = z.object({
   order_id: z.string().uuid('Invalid order ID format'),
-});
+}).strict();
 
 export const McpCancelOrderSchema = z.object({
   order_id: z.string().uuid('Invalid order ID format'),
-});
+}).strict();
 
 export type McpSearchRestaurantsInput = z.infer<typeof McpSearchRestaurantsSchema>;
 export type McpGetMenuInput = z.infer<typeof McpGetMenuSchema>;
@@ -240,7 +241,7 @@ export function validate<T extends z.ZodTypeAny>(schema: T, data: unknown): z.ou
   const result = schema.safeParse(data);
   if (!result.success) {
     const errors = result.error.errors.map(e => `${e.path.join('.')}: ${e.message}`).join('; ');
-    throw new Error(`Validation failed: ${errors}`);
+    throw Errors.validationError(`Invalid input: ${errors}`);
   }
   return result.data;
 }

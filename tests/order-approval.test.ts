@@ -85,17 +85,14 @@ describe('Order approval and placement HTTP integration', () => {
     });
   }
 
-  it('derives preview total and snapshot from the server cart', async () => {
-    const preview = await createPreview(regularDishId, {
-      totalAmount: 1,
-      cartSnapshot: [{ dishId: 'forged', quantity: 100, price: 1 }],
+  it('rejects client-supplied totals and snapshots on preview', async () => {
+    await addToCart(user.id, { dishId: regularDishId, quantity: 1 });
+    const response = await app.inject({
+      method: 'POST', url: '/api/orders/preview', headers: { Authorization: `Bearer ${token}` },
+      payload: { totalAmount: 1, cartSnapshot: [{ dishId: 'forged', quantity: 100, price: 1 }] },
     });
-    expect(preview.total).toBe(200);
-    const stored = await testPrisma.confirmation.findUnique({ where: { id: preview.confirmationId } });
-    expect(stored?.total).toBe(200);
-    expect(JSON.parse(stored!.cartSnapshot).items).toEqual([
-      { dishId: regularDishId, dishName: 'Regular Dish', quantity: 1, unitPrice: 200 },
-    ]);
+    expect(response.statusCode).toBe(400);
+    expect(await testPrisma.confirmation.count()).toBe(0);
   });
 
   it('rejects pending placement and returns a structured error', async () => {
@@ -193,8 +190,8 @@ describe('Order approval and placement HTTP integration', () => {
     expect(initial.json()).toMatchObject({ status: 'PENDING', requiresSecondApproval: true });
 
     const spoofed = await place(preview.confirmationId, token, { reconfirmed: true });
-    expect(spoofed.statusCode).toBe(409);
-    expect(spoofed.json().code).toBe('INVALID_CONFIRMATION');
+    expect(spoofed.statusCode).toBe(400);
+    expect(spoofed.json().code).toBe('VALIDATION_ERROR');
 
     const second = await approve(preview.confirmationId, 'HIGH_VALUE');
     expect(second.json()).toMatchObject({ status: 'APPROVED', requiresSecondApproval: false });
