@@ -758,12 +758,13 @@ describe('MCP Server - Guardrails', () => {
     const menuData = JSON.parse(menuResult.content[0].text);
     const peanutDish = menuData.dishes.find((d: any) => d.allergens.includes('PEANUT'));
 
-    if (peanutDish) {
-      await expect(allergyClient.callTool({
-        name: 'add_to_cart',
-        arguments: { dish_id: peanutDish.id, quantity: 1 },
-      })).rejects.toThrow();
-    }
+    expect(peanutDish).toBeDefined();
+    await expect(allergyClient.callTool({
+      name: 'add_to_cart',
+      arguments: { dish_id: peanutDish.id, quantity: 1 },
+    })).rejects.toThrow();
+    expect(await testPrisma.cartItem.count({ where: { dishId: peanutDish.id, cart: { userId: allergyUser.user.id } } })).toBe(0);
+    expect(await testPrisma.order.count({ where: { userId: allergyUser.user.id } })).toBe(0);
 
     await allergyClient.close();
   });
