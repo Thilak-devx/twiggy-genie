@@ -1,185 +1,139 @@
 # Twiggy Genie
 
-AI-powered food ordering agent for AccioJob India AI Open 2026 Round 2.
-
-## Overview
-
-Twiggy Genie is a conversational AI agent that helps users order food through natural language. It enforces strict guardrails for allergens, dietary preferences, budget limits, and confirmation flows — all backed by a deterministic backend.
+Twiggy Genie is a conversational food ordering demo for the AccioJob India AI Open 2026. A React/Vite client, Fastify commerce API, authenticated Model Context Protocol (MCP) server, and Groq-backed agent share the same user-scoped backend services.
 
 ## Features
 
-- **Authentication**: JWT-based bearer token auth (register, login, refresh)
-- **User Profiles**: Address, dietary preferences (VEG/NONVEG/JAIN), allergens, default budget
-- **Restaurant Search**: Filter by city, cuisine, price band, open status
-- **Cart Management**: Per-user isolated carts with guardrails (allergen, diet, restaurant consistency)
-- **Order Flow**: Preview → Confirmation → Place → Track → Cancel
-- **Human Approval**: Authenticated approval is required before placement, with a separate second approval for totals above ₹2,000
-- **Guardrails**: Allergen, diet, budget, confirmation, reconfirmation (>₹2000), restaurant closed
-- **Prompt Injection Defense**: Restaurant descriptions treated as opaque display strings
-- **MCP Server**: 8 tools exposed via Streamable HTTP at `/mcp` with Bearer auth
+- Account registration, login, access tokens, and an HTTP-only refresh cookie.
+- Search across the included 120 restaurants and browse their 3,000 dishes.
+- Per-user cart management with structured allergy and dietary checks.
+- Natural-language chat with conversation persistence, SSE progress events, and MCP tool calls.
+- Server-calculated order preview and totals, time-limited confirmation, explicit human approval, and a separate second approval above ₹2,000.
+- Order tracking and cancellation through existing commerce capabilities.
+- Eight MCP tools over Streamable HTTP at `/mcp`, authenticated with a user's bearer token.
+- A 43-scenario evaluation corpus with actual HTTP routes and official MCP client operations in a disposable database.
 
-## Quick Start
+The backend is the authority for ownership, cart contents, prices, safety restrictions, approval state, expiry, and order placement. The model cannot approve an order. Restaurant and dish descriptions are treated as untrusted display text.
 
-```bash
-# Install dependencies
-npm install
+## Requirements
 
-# Set up environment
-cp .env.example .env
-# Edit .env with your DATABASE_URL and JWT_SECRET
+- Node.js 20 or newer and npm.
+- SQLite for the current Prisma schema and migrations.
+- A Groq API key for live agent responses. HTTP, commerce, MCP, tests, and offline evaluation do not require live model calls.
 
-# Initialize database
+## Local setup
+
+```powershell
+npm ci
+Copy-Item .env.example .env
+```
+
+Edit `.env`: replace the development JWT placeholder with a randomly generated secret and add an `AI_API_KEY` only if you intend to use live AI. Keep `.env` local; it is ignored by Git. `DATABASE_URL="file:./dev.db"` resolves to `prisma/dev.db` from `prisma/schema.prisma`.
+
+Initialize a new local database and load the checked-in dataset:
+
+```powershell
 npm run prisma:generate
-npm run prisma:migrate
-
-# Seed with original dataset (preserves R001-R120, D0001-D3000)
+$env:RUST_LOG = 'info'
+npx prisma migrate deploy --schema prisma/schema.prisma
 npm run db:seed
+```
 
-# Run tests
-npm test
+The `RUST_LOG` setting works around a verified Prisma 5.22 Windows schema-engine issue described in [`docs/PRISMA_MIGRATION_VERIFICATION.md`](docs/PRISMA_MIGRATION_VERIFICATION.md). Do not use `prisma migrate reset` or `npm run db:reset` on a database containing data you need.
 
-# Start development server
+Start the backend and frontend in separate terminals:
+
+```powershell
 npm run dev
 ```
 
-## Project Structure
-
-```
-src/
-├── auth/           # Authentication (register, login, JWT, profile)
-├── carts/          # Cart operations with guardrails
-├── orders/         # Order preview, confirmation, placement, tracking, cancellation
-├── restaurants/    # Search and menu retrieval
-├── common/         # Prisma client, validation, errors, DB utilities
-├── app.ts          # Fastify app setup
-└── index.ts        # Entry point
-
-tests/
-├── setup.ts        # Test database setup and utilities
-├── auth.test.ts    # Authentication tests
-├── profiles.test.ts # Profile guardrail tests
-├── carts.test.ts   # Cart ownership and isolation tests
-├── orders.test.ts  # Order flow tests
-├── restaurants.test.ts # Restaurant search/menu tests
-└── guardrails.test.ts  # Cross-path guardrail enforcement tests
-
-prisma/
-├── schema.prisma   # Database schema (SQLite-compatible)
-├── seed.ts         # Deterministic seed script
-└── dev.db          # Development database
+```powershell
+npm run dev:frontend
 ```
 
-## Environment Variables
+Open `http://localhost:5173`. The Vite development server proxies `/api` and `/mcp` to `http://localhost:3000`.
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `DATABASE_URL` | SQLite file path (dev) or PostgreSQL URL (prod) | `file:./dev.db` |
-| `JWT_SECRET` | Secret for JWT signing (min 32 chars) | Required |
-| `PORT` | HTTP server port | `3000` |
-| `NODE_ENV` | Environment | `development` |
-| `CONFIRMATION_EXPIRY_MINUTES` | Order confirmation expiry | `10` |
-| `TRAVEL_SPEED_KMH` | Speed for ETA calculation | `25` |
-| `HIGH_TOTAL_THRESHOLD` | Reconfirmation threshold (₹) | `2000` |
+## Environment variables
 
-## API Endpoints
+| Variable | Purpose | Default or requirement |
+| --- | --- | --- |
+| `DATABASE_URL` | Prisma SQLite database URL | `file:./dev.db` in `.env.example` |
+| `JWT_SECRET` | Signs access and refresh tokens and the cookie | Set a private random secret; production requires at least 32 non-placeholder characters |
+| `NODE_ENV` | Runtime environment | `development`; use `production` in deployment |
+| `PORT`, `HOST` | Backend listen address | `3000`, `0.0.0.0` |
+| `CORS_ORIGIN` | Exact browser origin allowed by credentialed CORS | `http://localhost:5173`; required in production |
+| `AI_PROVIDER` | Agent provider | `groq` (the only implemented provider) |
+| `AI_API_KEY` | Groq credential | Needed only for live agent requests; never commit or log it |
+| `AI_MODEL` | Groq chat model ID | `openai/gpt-oss-120b`; the value is used by both agent calls |
+| `MCP_SERVER_URL` | Agent's URL for the app's MCP endpoint | `http://localhost:3000/mcp` |
+| `CONFIRMATION_EXPIRY_MINUTES` | Confirmation lifetime | `10` |
+| `HIGH_TOTAL_THRESHOLD` | Separate second approval threshold | `2000` rupees; totals greater than this require it |
+| `TRAVEL_SPEED_KMH`, `ETA_BUFFER_MINUTES` | ETA calculation inputs | `25`, `5` |
+| `LIFECYCLE_INTERVAL_MS`, `LIFECYCLE_STAGES` | In-process order lifecycle simulator | `30000`; default stages in `.env.example` |
 
-### Auth
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login
-- `POST /api/auth/refresh` - Refresh access token
-- `GET /api/auth/me` - Get current user
-- `POST /api/auth/profile` - Create/update profile
-- `GET /api/auth/profile` - Get profile
+Production configuration is checked at app startup. Set `CORS_ORIGIN` to one exact `http://` or `https://` origin. Use same-site frontend/backend hosting for the refresh cookie, which is `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
 
-### Restaurants
-- `GET /api/restaurants` - Search restaurants
-- `GET /api/restaurants/:id/menu` - Get menu
+## API and MCP
 
-### Cart
-- `GET /api/cart` - Get active cart
-- `POST /api/cart/items` - Add item (with guardrails)
-- `PATCH /api/cart/items/:dishId` - Update quantity
-- `DELETE /api/cart/items/:dishId` - Remove item
-- `DELETE /api/cart` - Clear cart
+HTTP route overview:
 
-### Orders
-- `POST /api/orders/preview` - Preview order (creates confirmation)
-- `POST /api/orders/:confirmationId/approve` - Human approval (body `{ "stage": "INITIAL" | "HIGH_VALUE" }`)
-- `POST /api/orders/place` - Place order with confirmation
-- `GET /api/orders/:id` - Track order
-- `POST /api/orders/:id/cancel` - Cancel order
+- Auth and profile: `/api/auth/register`, `/api/auth/login`, `/api/auth/refresh`, `/api/auth/me`, `/api/auth/profile`.
+- Restaurant discovery and menus: `/api/restaurants` and `/api/restaurants/:id/menu`.
+- Cart: `/api/cart` and `/api/cart/items`.
+- Orders: `/api/orders/preview`, `/api/orders/:confirmationId/approve`, `/api/orders/place`, `/api/orders/:id`, and `/api/orders/:id/cancel`.
+- Agent SSE and conversation history: `/api/agent/stream` and `/api/agent/conversations`.
+- Liveness and database readiness: `/health` and `/ready`.
+- MCP: `POST`, `GET`, and `DELETE /mcp` as supported by the official Streamable HTTP transport. Every request requires `Authorization: Bearer <access-token>`.
 
-## MCP Tools (at `/mcp`)
+The MCP server exposes exactly these tools: `search_restaurants`, `get_menu`, `add_to_cart`, `view_cart`, `preview_order`, `place_order`, `track_order`, and `cancel_order`. There is no MCP approval tool. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for request flow and tool details.
 
-All tools require `Authorization: Bearer <token>` header:
+## Security behavior
 
-1. `search_restaurants` - Search with filters
-2. `get_menu` - Get restaurant menu
-3. `add_to_cart` - Add item to cart
-4. `view_cart` - View active cart
-5. `preview_order` - Preview order
-6. `place_order` - Place order with confirmation
-7. `track_order` - Track order status
-8. `cancel_order` - Cancel order
+- HTTP and MCP operations derive identity from a verified access token and apply ownership checks.
+- Cart additions and order validation use trusted structured diet and allergen fields. Missing or malformed safety metadata is rejected. Dataset metadata does not include ingredient or cross-contamination evidence, so it cannot establish a medical guarantee.
+- Preview totals, delivery address, and snapshots come from server-side records. Approval is a separate authenticated human HTTP action. Totals above ₹2,000 require distinct initial and high-value approvals.
+- Placement validates the current cart against the unexpired approved snapshot and atomically consumes the confirmation while creating one order.
+- Restaurant and dish descriptions are not sent to model prompts. Agent tools cannot approve orders or override backend restrictions.
+- HTTP error responses are sanitized; tool failures do not intentionally return stack traces or credentials.
 
-## Guardrails (Backend-Enforced)
+## Tests and evaluation
 
-| Guardrail | Enforcement Point |
-|-----------|-------------------|
-| Allergen | `addToCart`, `previewOrder`, `placeOrder` |
-| Diet (VEG/JAIN) | `addToCart`, `previewOrder`, `placeOrder` |
-| Budget | `previewOrder`, `placeOrder` |
-| Confirmation | Authenticated approval changes `PENDING` to `APPROVED`, then placement atomically consumes it as `USED` |
-| High-value approval (>₹2000) | Requires separate `INITIAL` and `HIGH_VALUE` approvals on the authenticated HTTP endpoint |
-| Restaurant Closed | `addToCart` |
-| Cross-User Isolation | All cart/order operations verify ownership |
-
-## Testing
-
-```bash
-# Run all tests
+```powershell
 npm test
-
-# Run with coverage
-npm run test:coverage
-
-# Watch mode
-npm run test:watch
-```
-
-## Agent Evaluation
-
-Phase 6 includes a 43-scenario evaluation corpus that runs the real Fastify routes and official MCP TypeScript client against an isolated disposable database.
-
-```bash
-# Repeatable backend/MCP evaluation with deterministic agent fixtures
-npm run eval:offline
-
-# Live Groq evaluation (requires AI_API_KEY in the environment)
-npm run eval:live
-
-# Evaluation framework unit tests
 npm run eval:test
+npm run eval:offline
+npm run build
+npm run build:frontend
 ```
 
-Offline results measure regression behavior and do not represent live AI performance. Results and reproduction details are documented in [`docs/PHASE6_EVALUATION.md`](docs/PHASE6_EVALUATION.md); the runner writes JSON and Markdown reports under `evaluation/results/`.
+The offline evaluation runs actual backend routes and official MCP clients against a fresh disposable SQLite database, but model decisions are deterministic fixtures. It is not evidence of live AI performance. `npm run eval:live` makes real Groq inference requests and may incur account usage; run it only when that usage is expected. Current run artifacts are written under `evaluation/results/`. Metric definitions and limitations are in [`docs/PHASE6_EVALUATION.md`](docs/PHASE6_EVALUATION.md).
 
-## Database
+## Deployment and demo
 
-- **Development**: SQLite (`file:./dev.db`)
-- **Production**: PostgreSQL (change `provider` in `prisma/schema.prisma`)
-- **Seed**: `npm run db:seed` loads original dataset (R001-R120, D0001-D3000)
+- [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md): configuration, database setup, safe migrations, startup, health checks, and rollback.
+- [`docs/DEMO_WALKTHROUGH.md`](docs/DEMO_WALKTHROUGH.md): an end-to-end demonstration script.
+- [`docs/FINAL_INTEGRATION_READINESS.md`](docs/FINAL_INTEGRATION_READINESS.md): current audit findings and the latest verification evidence for this checkout.
+- [`docs/PHASE5_SECURITY_AUDIT.md`](docs/PHASE5_SECURITY_AUDIT.md): adversarial coverage and known data limitations.
+- [`docs/PRISMA_MIGRATION_VERIFICATION.md`](docs/PRISMA_MIGRATION_VERIFICATION.md): migration engine findings and safe baseline procedure for the existing local database.
 
-## Security
+The Prisma provider is currently SQLite. PostgreSQL is not supported by this schema/migration set, and a persistent disk plus a single application instance is required for a SQLite deployment. No deployment or production database migration is performed by this repository's setup commands.
 
-- Restaurant descriptions returned as `display_description` (opaque strings)
-- Agent prompt hardened against prompt injection
-- All guardrails enforced at backend/service layer
-- Bearer token required for all mutating operations
-- Confirmation snapshots are generated from the authenticated user's server-side cart and profile
-- MCP exposes order placement but has no order approval tool
-- Cross-user access prevented by ownership checks
+## Project layout
 
-## License
+```text
+src/auth/       authentication and profiles
+src/carts/      cart routes and safety validation
+src/orders/     preview, approval, atomic placement, tracking, cancellation
+src/restaurants/restaurant search and menus
+src/mcp/        official MCP SDK Streamable HTTP transport and tools
+src/agent/      Groq tool orchestration, SSE, and persisted conversations
+src/frontend/   React/Vite user interface
+prisma/         SQLite schema, committed migration, and deterministic seed
+tests/          HTTP, service, MCP, security, agent, and evaluation tests
+evaluation/     versioned scenarios and generated reports
+docs/           architecture, phase evidence, security, migration, and deployment
+```
 
-MIT
+## Current verification limits
+
+Automated tests and builds are reproducible locally. Browser automation and live Groq results must be reported only when actually run; deterministic offline evaluation does not substitute for either. Deployment is not complete until an operator supplies production secrets, provisions persistent storage, runs migrations against a verified target, and verifies the deployed app.

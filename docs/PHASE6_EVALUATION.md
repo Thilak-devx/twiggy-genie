@@ -20,7 +20,7 @@ HTTP requests, MCP calls, database validation, cart/order state and authorizatio
 
 ### Live Groq evaluation
 
-The current agent is integrated with Groq and uses the `openai/gpt-oss-120b` model in its service. Set credentials in the shell environment and run:
+The agent uses the `AI_MODEL` environment variable (default `openai/gpt-oss-120b`) and `AI_API_KEY`; `AI_PROVIDER` must be `groq` because this build implements Groq only. Set credentials in the shell environment and run:
 
 ```powershell
 $env:AI_API_KEY = '<your key>'

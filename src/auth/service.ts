@@ -10,11 +10,10 @@ import { Errors, AppError } from '../common/errors';
 import { RegisterInput, LoginInput, ProfileCreateInput, ProfileUpdateInput, RegisterSchema, LoginSchema, Allergen } from '../common/validation';
 import { stringifyAllergens } from '../common/db';
 import { validate } from '../common/validation';
+import { getJwtSecretText } from '../common/config';
 
 // JWT Configuration
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || 'dev-secret-change-in-production-min-32-chars-long'
-);
+const JWT_SECRET = new TextEncoder().encode(getJwtSecretText());
 const ACCESS_TOKEN_EXPIRY = '1h';
 const REFRESH_TOKEN_EXPIRY = '7d';
 

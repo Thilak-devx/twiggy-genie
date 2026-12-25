@@ -7,14 +7,14 @@ import { PrismaClient } from '@prisma/client';
 import { beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import * as path from 'path';
 import * as fs from 'fs';
-import { setPrismaClient, resetPrismaClient } from '../src/common/prisma';
+import { setPrismaClient } from '../src/common/prisma';
 import { execSync } from 'child_process';
 
-// Test database - SQLite file-based for tests
-const TEST_DATABASE_URL = `file:${path.join(__dirname, '..', 'test.db')}?schema=public`;
+// Every Vitest process gets its own ignored, disposable SQLite database directory.
+const TEST_DATABASE_DIR = fs.mkdtempSync(path.join(__dirname, '..', 'prisma', '.runtime-tests-'));
+const TEST_DATABASE_URL = `file:./${path.basename(TEST_DATABASE_DIR)}/test.db?schema=public`;
 
-console.log('[Test Setup] TEST_DATABASE_URL:', TEST_DATABASE_URL);
-console.log('[Test Setup] Resolved path:', path.join(__dirname, '..', 'test.db'));
+console.log('[Test Setup] Using isolated disposable SQLite database');
 
 // Create test Prisma client
 export const testPrisma = new PrismaClient({
@@ -53,7 +53,8 @@ beforeAll(async () => {
   console.log('[Test Setup] Syncing Prisma schema to the isolated test database...');
   execSync('npx prisma db push --skip-generate', {
     cwd: path.join(__dirname, '..'),
-    env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL },
+    // Prisma 5.22 on Windows can emit an empty schema-engine error under RUST_LOG=warn.
+    env: { ...process.env, DATABASE_URL: TEST_DATABASE_URL, RUST_LOG: 'info' },
     stdio: 'inherit',
   });
   console.log('[Test Setup] Connecting to test database...');
@@ -72,15 +73,7 @@ beforeAll(async () => {
 afterAll(async () => {
   console.log('[Test Setup] Disconnecting from test database...');
   await testPrisma.$disconnect();
-  resetPrismaClient();
-  
-  // Keep test database for inspection (comment out to auto-clean)
-  // const testDbPath = path.join(__dirname, '..', 'test.db');
-  // if (fs.existsSync(testDbPath)) fs.unlinkSync(testDbPath);
-  // const testDbWalPath = testDbPath + '-wal';
-  // if (fs.existsSync(testDbWalPath)) fs.unlinkSync(testDbWalPath);
-  // const testDbShmPath = testDbPath + '-shm';
-  // if (fs.existsSync(testDbShmPath)) fs.unlinkSync(testDbShmPath);
+  fs.rmSync(TEST_DATABASE_DIR, { recursive: true, force: true });
 });
 
 async function cleanupDatabase() {

@@ -30,7 +30,15 @@ export interface AgentEvent {
 
 // MCP clients are created per request so a cached connection can never retain
 // one user's bearer token for another user's agent request.
-const MCP_CLIENT_URL = process.env.MCP_SERVER_URL || 'http://localhost:3000/mcp';
+function getMcpClientUrl(): URL {
+  return new URL(process.env.MCP_SERVER_URL || 'http://localhost:3000/mcp');
+}
+
+function getAgentModel(): string {
+  const provider = (process.env.AI_PROVIDER || 'groq').trim().toLowerCase();
+  if (provider !== 'groq') throw new Error('This application build supports Groq only.');
+  return process.env.AI_MODEL?.trim() || 'openai/gpt-oss-120b';
+}
 
 // Groq client
 let groqClient: Groq | null = null;
@@ -49,7 +57,7 @@ function getGroqClient(): Groq {
 }
 
 async function createMcpClient(userToken: string): Promise<Client> {
-  const transport = new StreamableHTTPClientTransport(new URL(MCP_CLIENT_URL), {
+  const transport = new StreamableHTTPClientTransport(getMcpClientUrl(), {
     requestInit: {
       headers: {
         Authorization: `Bearer ${userToken}`,
@@ -336,7 +344,7 @@ async function processAgentMessage(
 
       // Call Groq with tool calling
       const completion = await groq.chat.completions.create({
-        model: 'openai/gpt-oss-120b',
+        model: getAgentModel(),
         messages,
         tools: AGENT_TOOLS,
         tool_choice: 'required',
@@ -429,7 +437,7 @@ async function generateResponse(
   const resultText = JSON.stringify(removeUntrustedDescriptions(result));
 
   const completion = await groq.chat.completions.create({
-    model: 'openai/gpt-oss-120b',
+    model: getAgentModel(),
     messages: [
       { role: 'system', content: 'You are a helpful assistant. Convert tool results into friendly, natural responses for a food ordering app. Keep responses concise and helpful.' },
       { role: 'user', content: `Tool: ${toolName}\nInput: ${JSON.stringify(args)}\nResult: ${resultText}\n\nPlease respond to the user with the results in a friendly, natural way.` },

@@ -4,6 +4,10 @@ import path from 'path';
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    // Keep frontend assets separate from the backend's tsc output in dist/.
+    outDir: 'dist-frontend',
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

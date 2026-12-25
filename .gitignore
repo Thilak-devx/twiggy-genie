@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 dist/
+dist-frontend/
 build/
 
 # Environment files
@@ -34,9 +35,7 @@ coverage/
 *.sqlite
 *.sqlite3
 evaluation/.runtime-*/
-
-# Prisma
-prisma/migrations/
+prisma/.runtime-tests-*/
 
 # Temporary files
 *.tmp

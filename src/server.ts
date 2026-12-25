@@ -14,8 +14,11 @@ import cors from '@fastify/cors';
 import { startLifecycleSimulator, stopLifecycleSimulator } from './simulator/lifecycle';
 import { registerMcpRoutes } from './mcp/server';
 import { agentRoutes } from './agent/routes';
+import prisma from './common/prisma';
+import { getJwtSecretText, validateProductionEnvironment } from './common/config';
 
 export async function buildApp() {
+  validateProductionEnvironment();
   const app = Fastify({
     logger: {
       level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
@@ -24,7 +27,7 @@ export async function buildApp() {
 
   // Register plugins
   await app.register(cookie, {
-    secret: process.env.JWT_SECRET || 'dev-cookie-secret-change-in-production',
+    secret: getJwtSecretText(),
     parseOptions: {},
   });
 
@@ -80,6 +83,14 @@ export async function buildApp() {
 
   // Health check
   app.get('/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }));
+  app.get('/ready', async (_request, reply) => {
+    try {
+      await prisma.$queryRaw`SELECT 1`;
+      return { status: 'ready' };
+    } catch {
+      return reply.code(503).send({ status: 'not_ready' });
+    }
+  });
 
   // Start lifecycle simulator
   if (process.env.NODE_ENV !== 'test') {
@@ -99,15 +110,10 @@ export async function buildApp() {
   // Register agent routes (SSE streaming for Genie chat)
   await app.register(agentRoutes, { prefix: '/api/agent' });
 
-  // Graceful shutdown
-  const shutdown = async () => {
-    console.log('[App] Shutting down...');
+  // Stop the in-process simulator when this Fastify instance is closed.
+  app.addHook('onClose', async () => {
     stopLifecycleSimulator();
-    await app.close();
-  };
-
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  });
 
   return app;
 }
