@@ -33,6 +33,7 @@ coverage/
 *.db
 *.sqlite
 *.sqlite3
+evaluation/.runtime-*/
 
 # Prisma
 prisma/migrations/

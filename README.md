@@ -147,6 +147,23 @@ npm run test:coverage
 npm run test:watch
 ```
 
+## Agent Evaluation
+
+Phase 6 includes a 43-scenario evaluation corpus that runs the real Fastify routes and official MCP TypeScript client against an isolated disposable database.
+
+```bash
+# Repeatable backend/MCP evaluation with deterministic agent fixtures
+npm run eval:offline
+
+# Live Groq evaluation (requires AI_API_KEY in the environment)
+npm run eval:live
+
+# Evaluation framework unit tests
+npm run eval:test
+```
+
+Offline results measure regression behavior and do not represent live AI performance. Results and reproduction details are documented in [`docs/PHASE6_EVALUATION.md`](docs/PHASE6_EVALUATION.md); the runner writes JSON and Markdown reports under `evaluation/results/`.
+
 ## Database
 
 - **Development**: SQLite (`file:./dev.db`)
