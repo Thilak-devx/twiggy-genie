@@ -280,7 +280,7 @@ export async function validateCartForOrder(
   client: PrismaClient | Prisma.TransactionClient = prisma,
 ): Promise<{
   cart: CartData;
-  profile: { diet: Diet; allergens: Allergen[]; defaultBudget: number | null; address: string; lat: number; lng: number };
+  profile: { diet: Diet; allergens: Allergen[]; defaultBudget: number | null; address: string; city: string; lat: number; lng: number };
 }> {
   const rawCart = await client.cart.findUnique({
     where: { id: cartId },
@@ -328,6 +328,7 @@ export async function validateCartForOrder(
       allergens: userAllergens, 
       defaultBudget: profile.defaultBudget,
       address: profile.address,
+      city: profile.city,
       lat: profile.lat,
       lng: profile.lng,
     } 

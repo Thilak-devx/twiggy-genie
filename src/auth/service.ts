@@ -207,6 +207,7 @@ export async function upsertProfile(userId: string, input: ProfileUpdateInput) {
   const existing = await prisma.profile.findUnique({ where: { userId }, select: { id: true } });
   const updateData: import('@prisma/client').Prisma.ProfileUpdateInput = {};
   if (input.address !== undefined) updateData.address = input.address;
+  if (input.city !== undefined) updateData.city = input.city;
   if (input.lat !== undefined) updateData.lat = input.lat;
   if (input.lng !== undefined) updateData.lng = input.lng;
   if (input.diet !== undefined) updateData.diet = input.diet;
@@ -224,6 +225,7 @@ export async function upsertProfile(userId: string, input: ProfileUpdateInput) {
     data: {
       userId,
       address: input.address,
+      city: '',
       lat: input.lat,
       lng: input.lng,
       diet: input.diet ?? 'VEG',

@@ -37,6 +37,27 @@ const dataset = JSON.parse(readFileSync(path.join(root, 'evaluation', 'scenarios
 const selectedScenarios = selectEvaluationScenarios(dataset.scenarios, process.argv.slice(2));
 const restaurantsData = JSON.parse(readFileSync(path.join(root, 'data/twiggy_genie_v1/restaurants.json'), 'utf8')) as Json[];
 const dishesData = JSON.parse(readFileSync(path.join(root, 'data/twiggy_genie_v1/dishes.json'), 'utf8')) as Json[];
+
+function getScenarioCity(scenario: Json): string {
+  const dishIds = new Set<string>();
+  for (const step of scenario.steps) {
+    if (step.body?.dishId) dishIds.add(step.body.dishId);
+    if (step.args?.dish_id) dishIds.add(step.args.dish_id);
+  }
+  for (const dishId of dishIds) {
+    const dish = dishesData.find((d: any) => d.id === dishId);
+    if (dish) {
+      const restaurant = restaurantsData.find((r: any) => r.id === dish.restaurantId);
+      if (restaurant && restaurant.city) return restaurant.city;
+    }
+  }
+  // Fallback: use descriptionRestaurantId for agent scenarios that reference a restaurant
+  if (scenario.descriptionRestaurantId) {
+    const restaurant = restaurantsData.find((r: any) => r.id === scenario.descriptionRestaurantId);
+    if (restaurant && restaurant.city) return restaurant.city;
+  }
+  return 'Bengaluru';
+}
 const modeArg = process.argv.find((arg) => arg.startsWith('--mode='))?.split('=')[1] ?? 'offline';
 const mode = modeArg === 'live' ? 'live' : 'offline';
 const resultJsonPath = process.argv.find((arg) => arg.startsWith('--json='))?.slice('--json='.length)
@@ -290,11 +311,13 @@ async function main() {
 
     for (const user of ['alice', 'bob']) {
       const profile = scenario.profile ?? {};
+      const scenarioCity = profile.city ?? getScenarioCity(scenario);
       const response = await fetch(`${baseUrl}/api/auth/profile`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json', Authorization: `Bearer ${tokens[user]}` },
         body: JSON.stringify({
           address: profile.address ?? '42 Evaluation Street, Bengaluru', lat: 12.9716, lng: 77.5946,
+          city: scenarioCity,
           diet: profile.diet ?? 'VEG', allergens: profile.allergens ?? [], defaultBudget: profile.defaultBudget ?? 100000,
         }),
       });

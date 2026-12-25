@@ -36,6 +36,7 @@ model Profile {
   userId         String     @unique
   user           User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   address        String
+  city           String     @default("") // User's delivery city for cross-city validation
   lat            Float
   lng            Float
   diet           String     @default("VEG") // VEG | NONVEG | JAIN

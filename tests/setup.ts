@@ -113,6 +113,7 @@ export async function createTestUserWithProfile(overrides: Partial<{
   email: string;
   password: string;
   address: string;
+  city: string;
   lat: number;
   lng: number;
   diet: 'VEG' | 'NONVEG' | 'JAIN';
@@ -130,6 +131,7 @@ export async function createTestUserWithProfile(overrides: Partial<{
       profile: {
         create: {
           address: overrides.address || '123 Test St',
+          city: overrides.city || 'Bengaluru',
           lat: overrides.lat ?? 12.9716,
           lng: overrides.lng ?? 77.5946,
           diet: overrides.diet ?? 'VEG',
@@ -170,6 +172,7 @@ export async function createTestUser(overrides: Partial<{
  */
 export async function createTestProfile(userId: string, overrides: Partial<{
   address: string;
+  city: string;
   lat: number;
   lng: number;
   diet: 'VEG' | 'NONVEG' | 'JAIN';
@@ -188,6 +191,7 @@ export async function createTestProfile(userId: string, overrides: Partial<{
     create: {
       userId,
       address: overrides.address || '123 Test St',
+      city: overrides.city || 'Bengaluru',
       lat: overrides.lat ?? 12.9716,
       lng: overrides.lng ?? 77.5946,
       diet: overrides.diet ?? 'VEG',
@@ -196,6 +200,7 @@ export async function createTestProfile(userId: string, overrides: Partial<{
     },
     update: {
       address: overrides.address,
+      city: overrides.city,
       lat: overrides.lat,
       lng: overrides.lng,
       diet: overrides.diet,

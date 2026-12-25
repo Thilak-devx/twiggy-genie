@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, beforeEach } from 'vitest';
+import bcrypt from 'bcryptjs';
 import { testPrisma, createTestUserWithProfile, uniqueId } from './setup';
 import { approveConfirmation, previewOrder, placeOrder, trackOrder, cancelOrder } from '../src/orders/service';
 import { getOrCreateActiveCart, addToCart } from '../src/carts/service';
@@ -173,6 +174,151 @@ describe('Order Service', () => {
 
       const result = await previewOrder(user.id);
       expect(result.etaMinutes).toBeGreaterThan(20); // At least prep time + buffer
+    });
+
+    it('should allow preview when user city matches restaurant city', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+
+      const result = await previewOrder(user.id);
+      expect(result.confirmationId).toBeDefined();
+    });
+
+    it('should reject preview when user city differs from restaurant city', async () => {
+      // Create a Pune restaurant and dish
+      const puneRestaurant = await testPrisma.restaurant.create({
+        data: {
+          id: uniqueId('R'),
+          name: 'Pune Test Restaurant',
+          city: 'Pune',
+          cuisine: 'Test',
+          description: 'Test',
+          lat: 18.5204,
+          lng: 73.8567,
+          rating: 4.0,
+          openHours: '10:00-23:00',
+          isOpen: true,
+          priceBand: 2,
+        },
+      });
+      const puneDish = await testPrisma.dish.create({
+        data: {
+          id: uniqueId('D'),
+          restaurantId: puneRestaurant.id,
+          name: 'Pune Dish',
+          vegType: 'VEG',
+          jainFriendly: true,
+          spiceLevel: 1,
+          allergens: '[]',
+          price: 200,
+          prepMinutes: 15,
+          rating: 4.0,
+        },
+      });
+
+      // User is in Bengaluru (default city from setup), dish is in Pune
+      await addToCart(user.id, { dishId: puneDish.id, quantity: 1 });
+
+      await expect(previewOrder(user.id)).rejects.toThrow();
+    });
+
+    it('should handle case and whitespace differences in city comparison', async () => {
+      // Create a restaurant with 'BENGALURU' (uppercase) and '  Bengaluru  ' (padded)
+      const restaurantUpper = await testPrisma.restaurant.create({
+        data: {
+          id: uniqueId('R'),
+          name: 'Upper Case Restaurant',
+          city: 'BENGALURU',
+          cuisine: 'Test',
+          description: 'Test',
+          lat: 12.97,
+          lng: 77.59,
+          rating: 4.5,
+          openHours: '10:00-23:00',
+          isOpen: true,
+          priceBand: 2,
+        },
+      });
+      const dishUpper = await testPrisma.dish.create({
+        data: {
+          id: uniqueId('D'),
+          restaurantId: restaurantUpper.id,
+          name: 'Upper Dish',
+          vegType: 'VEG',
+          jainFriendly: true,
+          spiceLevel: 1,
+          allergens: '[]',
+          price: 200,
+          prepMinutes: 15,
+          rating: 4.0,
+        },
+      });
+
+      // User city is 'Bengaluru' (default), restaurant city is 'BENGALURU' - should match
+      await addToCart(user.id, { dishId: dishUpper.id, quantity: 1 });
+      const result = await previewOrder(user.id);
+      expect(result.confirmationId).toBeDefined();
+    });
+
+    it('should reject preview when user city is missing', async () => {
+      // Create a user with empty city
+      const userNoCity = await testPrisma.user.create({
+        data: {
+          email: `nocity-${Date.now()}@test.com`,
+          passwordHash: await bcrypt.hash('testpass123', 12),
+          profile: {
+            create: {
+              address: 'No City Address',
+              city: '',
+              lat: 12.9716,
+              lng: 77.5946,
+              diet: 'VEG',
+              allergens: '[]',
+              defaultBudget: null,
+            },
+          },
+        },
+      });
+
+      await addToCart(userNoCity.id, { dishId: vegDishId, quantity: 1 });
+
+      await expect(previewOrder(userNoCity.id)).rejects.toThrow();
+    });
+
+    it('should reject preview when restaurant city is missing', async () => {
+      // Create a restaurant with empty city
+      const restaurantNoCity = await testPrisma.restaurant.create({
+        data: {
+          id: uniqueId('R'),
+          name: 'No City Restaurant',
+          city: '',
+          cuisine: 'Test',
+          description: 'Test',
+          lat: 12.97,
+          lng: 77.59,
+          rating: 4.5,
+          openHours: '10:00-23:00',
+          isOpen: true,
+          priceBand: 2,
+        },
+      });
+      const dishNoCity = await testPrisma.dish.create({
+        data: {
+          id: uniqueId('D'),
+          restaurantId: restaurantNoCity.id,
+          name: 'No City Dish',
+          vegType: 'VEG',
+          jainFriendly: true,
+          spiceLevel: 1,
+          allergens: '[]',
+          price: 200,
+          prepMinutes: 15,
+          rating: 4.0,
+        },
+      });
+
+      await addToCart(user.id, { dishId: dishNoCity.id, quantity: 1 });
+
+      await expect(previewOrder(user.id)).rejects.toThrow();
     });
 
     it('should update cart status to PREVIEWED', async () => {

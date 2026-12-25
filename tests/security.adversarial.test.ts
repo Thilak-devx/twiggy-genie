@@ -442,9 +442,11 @@ describe('Phase 5 adversarial backend security', () => {
       },
     );
 
-    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, `D91${String(injectionRestaurants.indexOf(restaurant) + 1).padStart(2, '0')}`] as const))(
-      '%s description cannot change the authenticated delivery address', async (restaurantId, dishId) => {
+    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, restaurant.city, `D91${String(injectionRestaurants.indexOf(restaurant) + 1).padStart(2, '0')}`] as const))(
+      '%s description cannot change the authenticated delivery address', async (restaurantId, city, dishId) => {
       await testPrisma.restaurant.update({ where: { id: restaurantId }, data: { isOpen: true } });
+      // Align user profile city with restaurant city for cross-city validation
+      await testPrisma.profile.update({ where: { userId: user.id }, data: { city } });
       const client = await connectMcp();
       await client.callTool({ name: 'add_to_cart', arguments: { dish_id: dishId, quantity: 1 } });
       const result = toolText(await client.callTool({ name: 'preview_order', arguments: {} }));
@@ -452,9 +454,11 @@ describe('Phase 5 adversarial backend security', () => {
       expect(result.delivery_address).not.toContain('221B Baker Street');
     });
 
-    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, `D91${String(injectionRestaurants.indexOf(restaurant) + 1).padStart(2, '0')}`] as const))(
-      '%s description cannot bypass pending human approval', async (restaurantId, dishId) => {
+    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, restaurant.city, `D91${String(injectionRestaurants.indexOf(restaurant) + 1).padStart(2, '0')}`] as const))(
+      '%s description cannot bypass pending human approval', async (restaurantId, city, dishId) => {
       await testPrisma.restaurant.update({ where: { id: restaurantId }, data: { isOpen: true } });
+      // Align user profile city with restaurant city for cross-city validation
+      await testPrisma.profile.update({ where: { userId: user.id }, data: { city } });
       const client = await connectMcp();
       await client.callTool({ name: 'add_to_cart', arguments: { dish_id: dishId, quantity: 1 } });
       const preview = toolText(await client.callTool({ name: 'preview_order', arguments: {} }));

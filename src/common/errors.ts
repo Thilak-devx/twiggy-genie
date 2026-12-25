@@ -192,6 +192,14 @@ export const Errors = {
       409
     ),
 
+  crossCityOrder: (userCity: string, restaurantCity: string) =>
+    new AppError(
+      ErrorCodes.VALIDATION_ERROR,
+      `Cannot order from a restaurant in ${restaurantCity}. Your delivery address is in ${userCity}.`,
+      { userCity, restaurantCity },
+      409
+    ),
+
   internalError: (message = 'Internal server error', details?: AppErrorDetails) =>
     new AppError(ErrorCodes.INTERNAL_ERROR, message, details, 500),
 };

@@ -7,6 +7,7 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { buildApp } from '../src/server';
 import { register } from '../src/auth/service';
 import { upsertProfile } from '../src/auth/service';
+import { prisma } from '../src/common/prisma';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { FastifyInstance } from 'fastify';
@@ -109,21 +110,25 @@ beforeEach(async () => {
   // Create profiles for both users
   await upsertProfile(userId, {
     address: 'Test Address 1',
+    city: 'Bengaluru',
     lat: 12.9716,
     lng: 77.5946,
     diet: 'NONVEG',
     allergens: [],
     defaultBudget: 5000,
   });
+  await prisma.profile.update({ where: { userId }, data: { city: 'Bengaluru' } });
 
   await upsertProfile(otherUserId, {
     address: 'Test Address 2',
+    city: 'Bengaluru',
     lat: 12.9716,
     lng: 77.5946,
     diet: 'NONVEG',
     allergens: [],
     defaultBudget: 5000,
   });
+  await prisma.profile.update({ where: { userId: otherUserId }, data: { city: 'Bengaluru' } });
 
   // Seed restaurants/dishes (cleanupDatabase deleted them)
   await seedTestData(testPrisma);
@@ -718,12 +723,14 @@ describe('MCP Server - Guardrails', () => {
     const allergyUser = await register({ email: `allergy_${Date.now()}@test.com`, password: 'Password123!' });
     await upsertProfile(allergyUser.user.id, {
       address: 'Test Address',
+      city: 'Bengaluru',
       lat: 12.9716,
       lng: 77.5946,
       diet: 'VEG',
       allergens: ['PEANUT'],
       defaultBudget: 5000,
     });
+    await prisma.profile.update({ where: { userId: allergyUser.user.id }, data: { city: 'Bengaluru' } });
 
     // Create MCP client for allergy user
     const allergyClient = new Client({
@@ -774,12 +781,14 @@ describe('MCP Server - Guardrails', () => {
     const jainUser = await register({ email: `jain_${Date.now()}@test.com`, password: 'Password123!' });
     await upsertProfile(jainUser.user.id, {
       address: 'Test Address',
+      city: 'Bengaluru',
       lat: 12.9716,
       lng: 77.5946,
       diet: 'JAIN',
       allergens: [],
       defaultBudget: 5000,
     });
+    await prisma.profile.update({ where: { userId: jainUser.user.id }, data: { city: 'Bengaluru' } });
 
     // Create MCP client for JAIN user
     const jainClient = new Client({
@@ -829,12 +838,14 @@ describe('MCP Server - Guardrails', () => {
     const budgetUser = await register({ email: `budget_${Date.now()}@test.com`, password: 'Password123!' });
     await upsertProfile(budgetUser.user.id, {
       address: 'Test Address',
+      city: 'Bengaluru',
       lat: 12.9716,
       lng: 77.5946,
       diet: 'NONVEG',
       allergens: [],
       defaultBudget: 100, // Very low budget
     });
+    await prisma.profile.update({ where: { userId: budgetUser.user.id }, data: { city: 'Bengaluru' } });
 
     // Create MCP client for budget user
     const budgetClient = new Client({

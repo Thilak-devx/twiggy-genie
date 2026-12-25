@@ -64,6 +64,7 @@ export type LoginInput = z.infer<typeof LoginSchema>;
 
 export const ProfileCreateSchema = z.object({
   address: z.string().min(5, 'Address too short'),
+  city: z.string().min(1, 'City is required'),
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   diet: DietSchema.default('VEG'),

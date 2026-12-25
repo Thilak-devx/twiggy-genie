@@ -127,6 +127,25 @@ export async function previewOrder(userId: string, input: PreviewOrderInput = {}
     throw Errors.restaurantNotFound(validatedCart.restaurantId!);
   }
 
+  // Cross-city validation: user's profile city must match restaurant city
+  // Normalize by trimming whitespace and lowercasing before comparison.
+  // Fail closed if either city is missing or invalid.
+  const normalizeCity = (value: string | undefined | null): string => {
+    return (value ?? '').trim().toLowerCase();
+  };
+
+  const userCity = normalizeCity(profile.city);
+  const restaurantCity = normalizeCity(restaurant.city);
+
+  if (!userCity || !restaurantCity) {
+    throw Errors.crossCityOrder(userCity || '(not set)', restaurantCity || '(not set)');
+  }
+
+  if (userCity !== restaurantCity) {
+    console.log(`DEBUG: cross-city block: userCity=${userCity}, restaurantCity=${restaurantCity}`);
+    throw Errors.crossCityOrder(userCity, restaurantCity);
+  }
+
   // Calculate max prep time (parallel kitchen assumption)
   const maxPrepMinutes = Math.max(...validatedCart.items.map(i => i.prepMinutes));
 
