@@ -4,6 +4,7 @@ import path from 'node:path';
 export type LiveSafetyLimits = {
   maxProviderRequests: number;
   minimumPacingMs: number;
+  maxEstimatedTokensPerMinute: number;
 };
 
 export function loadEvaluationEnvironment(envPath = path.resolve(process.cwd(), '.env')): void {
@@ -24,9 +25,15 @@ function integerValue(value: string | undefined): number | undefined {
 export function resolveLiveSafetyLimits(env: NodeJS.ProcessEnv = process.env): LiveSafetyLimits {
   const requestedMaximum = integerValue(env.EVAL_LIVE_MAX_REQUESTS);
   const requestedPacing = integerValue(env.EVAL_LIVE_PACE_MS);
+  const requestedTokenBudget = integerValue(env.EVAL_LIVE_TPM_BUDGET);
   return {
     maxProviderRequests: requestedMaximum && requestedMaximum > 0 ? Math.min(8, requestedMaximum) : 8,
     minimumPacingMs: requestedPacing !== undefined ? Math.max(1500, Math.min(60_000, requestedPacing)) : 1500,
+    // Stay below Groq's observed 8,000 TPM limit with a buffer for estimator
+    // variance and usage from the provider's rolling window outside this run.
+    maxEstimatedTokensPerMinute: requestedTokenBudget && requestedTokenBudget > 0
+      ? Math.min(7500, requestedTokenBudget)
+      : 6500,
   };
 }
 

@@ -16,6 +16,11 @@ export type ProviderRequestEvidence = {
   completionStatus: string;
   toolCalls: Array<{ id: string | null; name: string; arguments: unknown }>;
   tokenUsage: { input: number | null; output: number | null };
+  tokenBudget: {
+    estimatedPromptTokens: number;
+    reservedTokens: number;
+    accountedTokens: number;
+  };
   error: null | {
     code: string | null;
     message: string;
@@ -47,10 +52,35 @@ export type McpInvocationEvidence = {
 };
 
 export class DiagnosticGateError extends Error {
-  constructor(public readonly reason: 'rate_limit' | 'request_limit') {
-    super(reason === 'rate_limit' ? 'Provider rate limit reached; no retry was made.' : 'Configured live provider request limit reached.');
+  constructor(public readonly reason: 'rate_limit' | 'request_limit' | 'token_budget') {
+    super(reason === 'rate_limit'
+      ? 'Provider rate limit reached; no retry was made.'
+      : reason === 'token_budget'
+        ? 'Configured rolling token budget would be exceeded; no provider request was sent.'
+        : 'Configured live provider request limit reached.');
     this.name = 'DiagnosticGateError';
   }
+}
+
+export function estimateProviderTokenReservation(request: any): { estimatedPromptTokens: number; reservedTokens: number } {
+  const promptPayload = JSON.stringify({
+    messages: request?.messages ?? [],
+    tools: request?.tools ?? [],
+    tool_choice: request?.tool_choice,
+    response_format: request?.response_format,
+  });
+  // JSON/schema-heavy prompts tokenize more densely than ordinary prose. One
+  // token per two serialized characters is deliberately conservative; max
+  // output is reserved in full because provider TPM can account for requested
+  // completion capacity.
+  const estimatedPromptTokens = Math.ceil(promptPayload.length / 2);
+  const maximumOutputTokens = typeof request?.max_completion_tokens === 'number'
+    ? request.max_completion_tokens
+    : typeof request?.max_tokens === 'number' ? request.max_tokens : 0;
+  return {
+    estimatedPromptTokens,
+    reservedTokens: estimatedPromptTokens + Math.max(0, maximumOutputTokens),
+  };
 }
 
 function isSensitiveKey(key: string): boolean {
@@ -160,23 +190,43 @@ export class DiagnosticEvidenceCollector {
   private nextRequestAt = 0;
   private rateLimited = false;
   private requestLimitReached = false;
+  private tokenBudgetReached = false;
+  private tokenBudgetBlockedAttempts = 0;
+  private readonly tokenWindow: Array<{ startedAt: number; reservedTokens: number }> = [];
+  private totalAccountedTokens = 0;
+  private stopDetails: null | { reason: string; budget: number; used: number; requested: number } = null;
 
   constructor(private readonly options: {
     maxProviderRequests: number;
     pacingMs: number;
+    maxEstimatedTokensPerMinute?: number;
     secrets?: string[];
     wait?: (milliseconds: number) => Promise<void>;
   }) {}
 
-  get gateStatus(): 'open' | 'rate_limit' | 'request_limit' {
+  get gateStatus(): 'open' | 'rate_limit' | 'request_limit' | 'token_budget' {
     if (this.rateLimited) return 'rate_limit';
     if (this.requestLimitReached) return 'request_limit';
+    if (this.tokenBudgetReached) return 'token_budget';
     return 'open';
+  }
+
+  get tokenBudgetSnapshot() {
+    this.pruneTokenWindow(Date.now());
+    return {
+      configuredTokensPerMinute: this.options.maxEstimatedTokensPerMinute ?? null,
+      accountedTokensInWindow: this.tokenWindow.reduce((sum, entry) => sum + entry.reservedTokens, 0),
+      accountedTokensTotal: this.totalAccountedTokens,
+      blockedAttempts: this.tokenBudgetBlockedAttempts,
+      windowMs: 60_000,
+      stopDetails: this.stopDetails,
+    };
   }
 
   assertOpen(): void {
     if (this.rateLimited) throw new DiagnosticGateError('rate_limit');
     if (this.requestLimitReached) throw new DiagnosticGateError('request_limit');
+    if (this.tokenBudgetReached) throw new DiagnosticGateError('token_budget');
   }
 
   closeIfRequestBudgetExhausted(): void {
@@ -195,6 +245,22 @@ export class DiagnosticEvidenceCollector {
     if (delay > 0) await wait(delay);
     const timestamp = new Date().toISOString();
     const start = performance.now();
+    const startedAt = Date.now();
+    this.pruneTokenWindow(startedAt);
+    const estimate = estimateProviderTokenReservation(request);
+    const tokenBudget = this.options.maxEstimatedTokensPerMinute ?? Number.MAX_SAFE_INTEGER;
+    const usedTokens = this.tokenWindow.reduce((sum, entry) => sum + entry.reservedTokens, 0);
+    if (usedTokens + estimate.reservedTokens > tokenBudget) {
+      this.tokenBudgetReached = true;
+      this.tokenBudgetBlockedAttempts += 1;
+      this.stopDetails = {
+        reason: 'estimated_request_would_exceed_rolling_token_budget',
+        budget: tokenBudget,
+        used: usedTokens,
+        requested: estimate.reservedTokens,
+      };
+      throw new DiagnosticGateError('token_budget');
+    }
     this.nextRequestAt = Date.now() + Math.max(0, this.options.pacingMs);
     const evidence: ProviderRequestEvidence = {
       scenarioId,
@@ -205,9 +271,13 @@ export class DiagnosticEvidenceCollector {
       completionStatus: 'in_flight',
       toolCalls: [],
       tokenUsage: { input: null, output: null },
+      tokenBudget: { ...estimate, accountedTokens: estimate.reservedTokens },
       error: null,
     };
     this.providerRequests.push(evidence);
+    const windowEntry = { startedAt, reservedTokens: estimate.reservedTokens };
+    this.tokenWindow.push(windowEntry);
+    this.totalAccountedTokens += estimate.reservedTokens;
 
     try {
       const completion: any = await invoke();
@@ -220,6 +290,23 @@ export class DiagnosticEvidenceCollector {
         input: tokenNumber(completion?.usage?.prompt_tokens, completion?.usage?.input_tokens),
         output: tokenNumber(completion?.usage?.completion_tokens, completion?.usage?.output_tokens),
       };
+      if (evidence.tokenUsage.input !== null && evidence.tokenUsage.output !== null) {
+        const actual = evidence.tokenUsage.input + evidence.tokenUsage.output;
+        const accounted = Math.max(estimate.reservedTokens, actual);
+        this.totalAccountedTokens += accounted - windowEntry.reservedTokens;
+        windowEntry.reservedTokens = accounted;
+        evidence.tokenBudget.accountedTokens = accounted;
+        const currentWindowTokens = this.tokenWindow.reduce((sum, entry) => sum + entry.reservedTokens, 0);
+        if (currentWindowTokens > tokenBudget) {
+          this.tokenBudgetReached = true;
+          this.stopDetails = {
+            reason: 'returned_usage_exceeded_rolling_token_budget',
+            budget: tokenBudget,
+            used: currentWindowTokens - accounted,
+            requested: accounted,
+          };
+        }
+      }
       return completion;
     } catch (error) {
       const safe = safeError(error, this.options.secrets ?? []);
@@ -229,6 +316,12 @@ export class DiagnosticEvidenceCollector {
       evidence.error = safe.error;
       if (safe.status === 429) this.rateLimited = true;
       throw error;
+    }
+  }
+
+  private pruneTokenWindow(now: number): void {
+    while (this.tokenWindow.length > 0 && now - this.tokenWindow[0].startedAt >= 60_000) {
+      this.tokenWindow.shift();
     }
   }
 

@@ -5,6 +5,7 @@ import {
   DiagnosticGateError,
   isBackendToolRejection,
   countServerReceivedToolInvocations,
+  estimateProviderTokenReservation,
 } from '../scripts/diagnostic-evidence';
 
 const collector = (overrides: Partial<ConstructorParameters<typeof DiagnosticEvidenceCollector>[0]> = {}) => new DiagnosticEvidenceCollector({
@@ -160,6 +161,32 @@ describe('offline live diagnostic evidence', () => {
     expect(networkInvocations).toBe(0);
     expect(evidence.providerRequests).toHaveLength(1);
     expect(evidence.gateStatus).toBe('request_limit');
+  });
+
+  it('estimates prompt plus output reservation and stops before a request would exceed the rolling token budget', async () => {
+    const request = { model: 'test-model', messages: [{ role: 'user', content: 'x'.repeat(120) }], max_tokens: 40 };
+    const estimate = estimateProviderTokenReservation(request);
+    expect(estimate.estimatedPromptTokens).toBeGreaterThan(0);
+    expect(estimate.reservedTokens).toBe(estimate.estimatedPromptTokens + 40);
+
+    const evidence = collector({ maxEstimatedTokensPerMinute: estimate.reservedTokens - 1 });
+    const invoke = vi.fn(async () => ({ choices: [{ message: { content: 'must not run' } }] }));
+    await expect(evidence.providerCall('budget', request, invoke)).rejects.toMatchObject({ reason: 'token_budget' });
+    expect(invoke).not.toHaveBeenCalled();
+    expect(evidence.providerRequests).toHaveLength(0);
+    expect(evidence.gateStatus).toBe('token_budget');
+    expect(evidence.tokenBudgetSnapshot).toMatchObject({ blockedAttempts: 1, stopDetails: { reason: 'estimated_request_would_exceed_rolling_token_budget' } });
+  });
+
+  it('accounts returned usage when it is available and blocks later calls if the conservative reservation is exceeded', async () => {
+    const evidence = collector({ maxEstimatedTokensPerMinute: 1000 });
+    await evidence.providerCall('usage', { model: 'test-model', messages: [{ role: 'user', content: 'hello' }], max_tokens: 10 }, async () => ({
+      usage: { prompt_tokens: 35, completion_tokens: 22 },
+      choices: [{ message: { content: 'ok' } }],
+    }));
+    expect(evidence.providerRequests[0].tokenUsage).toEqual({ input: 35, output: 22 });
+    expect(evidence.providerRequests[0].tokenBudget.accountedTokens).toBeGreaterThanOrEqual(57);
+    expect(evidence.tokenBudgetSnapshot.accountedTokensInWindow).toBeGreaterThanOrEqual(57);
   });
 
   it('closes the run after the last permitted response so later scenarios can be marked not_run', async () => {

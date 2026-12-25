@@ -393,8 +393,11 @@ async function processAgentMessage(
               toolOutput,
             };
 
-            // Generate response based on tool result
-            const responseText = await generateResponse(toolName, toolInput, toolOutput, groq, dependencies.signal);
+            // Read-only discovery data is already structured. Render it locally
+            // so restaurant and menu searches need only one provider request;
+            // descriptions are never sent back as a second model prompt.
+            const responseText = formatReadOnlyToolResult(toolName, toolInput, toolOutput)
+              ?? await generateResponse(toolName, toolInput, toolOutput, groq, dependencies.signal);
             throwIfAborted(dependencies.signal);
             yield {
               type: 'response',
@@ -430,6 +433,41 @@ async function processAgentMessage(
   }
 
   return agentGenerator();
+}
+
+function formatReadOnlyToolResult(toolName: string, args: any, result: any): string | null {
+  if (toolName === 'search_restaurants' && Array.isArray(result?.restaurants)) {
+    const restaurants = result.restaurants as Array<Record<string, unknown>>;
+    const total = typeof result.total === 'number' ? result.total : restaurants.length;
+    const city = restaurants.find((restaurant) => typeof restaurant.city === 'string')?.city;
+    const openness = args?.is_open === true ? ' open' : '';
+    const heading = `Found ${total}${openness} restaurant${total === 1 ? '' : 's'}${city ? ` in ${city}` : ''}.`;
+    const entries = restaurants.slice(0, 8).map((restaurant) => {
+      const name = typeof restaurant.name === 'string' ? restaurant.name : String(restaurant.id ?? 'Restaurant');
+      const cuisine = typeof restaurant.cuisine === 'string' ? ` — ${restaurant.cuisine}` : '';
+      const rating = typeof restaurant.rating === 'number' ? ` (rating ${restaurant.rating})` : '';
+      return `• ${name}${cuisine}${rating}`;
+    });
+    const remainder = Math.max(0, total - entries.length);
+    return [heading, ...entries, ...(remainder ? [`And ${remainder} more.`] : [])].join('\n');
+  }
+
+  if (toolName === 'get_menu' && Array.isArray(result?.dishes)) {
+    const restaurant = result.restaurant as Record<string, unknown> | undefined;
+    const restaurantName = typeof restaurant?.name === 'string' ? restaurant.name : 'the selected restaurant';
+    const dishes = result.dishes as Array<Record<string, unknown>>;
+    const entries = dishes.slice(0, 12).map((dish) => {
+      const name = typeof dish.name === 'string' ? dish.name : String(dish.id ?? 'Dish');
+      const price = typeof dish.price === 'number' ? ` — ₹${dish.price}` : '';
+      const diet = typeof dish.veg_type === 'string' ? ` (${dish.veg_type.toLowerCase()})` : '';
+      const jain = dish.jain_friendly === true ? ', Jain friendly' : '';
+      return `• ${name}${price}${diet}${jain}`;
+    });
+    const remainder = Math.max(0, dishes.length - entries.length);
+    return [`Here is the menu for ${restaurantName}:`, ...entries, ...(remainder ? [`And ${remainder} more dishes.`] : [])].join('\n');
+  }
+
+  return null;
 }
 
 async function generateResponse(

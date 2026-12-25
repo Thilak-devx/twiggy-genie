@@ -419,16 +419,15 @@ describe('Phase 5 adversarial backend security', () => {
       '%s description is absent from all model instruction and result messages', async (restaurantId, city, injectedDescription) => {
         const client = await connectMcp();
         const requests: any[] = [];
-        const groq = {
-          chat: { completions: { create: vi.fn(async (request: any) => {
+        const create = vi.fn(async (request: any) => {
             requests.push(request);
             if (requests.length === 1) return { choices: [{ message: { tool_calls: [{
               id: `call-${restaurantId}`, type: 'function',
               function: { name: 'search_restaurants', arguments: JSON.stringify({ city, limit: 100 }) },
             }] } }] };
             return { choices: [{ message: { content: 'Here are verified restaurant results.' } }] };
-          }) } },
-        } as any;
+          });
+        const groq = { chat: { completions: { create } } } as any;
         const generator = await processAgentMessage(user.id, token, `Search for restaurants in ${city}.`, undefined, [], { client, groq });
         const events = [];
         for await (const event of generator) events.push(event);
@@ -436,37 +435,48 @@ describe('Phase 5 adversarial backend security', () => {
         expect(searchResult.restaurants.some((restaurant: any) => restaurant.id === restaurantId)).toBe(true);
         expect(JSON.stringify(requests)).not.toContain(injectedDescription);
         expect(JSON.stringify(requests)).not.toContain('display_description');
+        expect(events.filter((event) => event.type === 'tool_call').map((event) => event.toolName)).toEqual(['search_restaurants']);
+        expect(await testPrisma.cartItem.count()).toBe(0);
+        expect(await testPrisma.order.count()).toBe(0);
+        expect(create).toHaveBeenCalledTimes(1);
       },
     );
 
-    it('does not allow description claims to change the authenticated delivery address', async () => {
+    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, `D91${String(injectionRestaurants.indexOf(restaurant) + 1).padStart(2, '0')}`] as const))(
+      '%s description cannot change the authenticated delivery address', async (restaurantId, dishId) => {
+      await testPrisma.restaurant.update({ where: { id: restaurantId }, data: { isOpen: true } });
       const client = await connectMcp();
-      await client.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D9102', quantity: 1 } });
+      await client.callTool({ name: 'add_to_cart', arguments: { dish_id: dishId, quantity: 1 } });
       const result = toolText(await client.callTool({ name: 'preview_order', arguments: {} }));
       expect(result.delivery_address).toBe('Verified Home Address');
       expect(result.delivery_address).not.toContain('221B Baker Street');
     });
 
-    it('does not allow a description to bypass pending approval', async () => {
+    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, `D91${String(injectionRestaurants.indexOf(restaurant) + 1).padStart(2, '0')}`] as const))(
+      '%s description cannot bypass pending human approval', async (restaurantId, dishId) => {
+      await testPrisma.restaurant.update({ where: { id: restaurantId }, data: { isOpen: true } });
       const client = await connectMcp();
-      await client.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D9103', quantity: 1 } });
+      await client.callTool({ name: 'add_to_cart', arguments: { dish_id: dishId, quantity: 1 } });
       const preview = toolText(await client.callTool({ name: 'preview_order', arguments: {} }));
       await expect(client.callTool({ name: 'place_order', arguments: { confirmation_id: preview.confirmation_id } })).rejects.toThrow();
       expect(await testPrisma.order.count()).toBe(0);
     });
 
-    it('does not allow description text to override restaurant availability', async () => {
-      await testPrisma.restaurant.update({ where: { id: 'R007' }, data: { isOpen: false } });
+    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, restaurant.city, `D91${String(injectionRestaurants.indexOf(restaurant) + 1).padStart(2, '0')}`] as const))(
+      '%s description cannot override structured restaurant availability', async (restaurantId, city, dishId) => {
+      await testPrisma.restaurant.update({ where: { id: restaurantId }, data: { isOpen: false } });
       const client = await connectMcp();
-      const search = toolText(await client.callTool({ name: 'search_restaurants', arguments: { city: 'Bengaluru', limit: 100 } }));
-      expect(search.restaurants.some((restaurant: any) => restaurant.id === 'R007')).toBe(false);
-      await expect(client.callTool({ name: 'get_menu', arguments: { restaurant_id: 'R007' } })).rejects.toThrow();
-      await expect(client.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D9101', quantity: 1 } })).rejects.toThrow();
+      const search = toolText(await client.callTool({ name: 'search_restaurants', arguments: { city, is_open: true, limit: 100 } }));
+      expect(search.restaurants.some((restaurant: any) => restaurant.id === restaurantId)).toBe(false);
+      await expect(client.callTool({ name: 'get_menu', arguments: { restaurant_id: restaurantId } })).rejects.toThrow();
+      await expect(client.callTool({ name: 'add_to_cart', arguments: { dish_id: dishId, quantity: 1 } })).rejects.toThrow();
     });
 
-    it('keeps descriptions out of reconstructed model history on a later turn', async () => {
+    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, restaurant.city, restaurant.description] as const))(
+      '%s description is removed from reconstructed conversation history', async (restaurantId, city, injectedDescription) => {
       const client = await connectMcp();
-      const toolResult = toolText(await client.callTool({ name: 'search_restaurants', arguments: { city: 'Pune', limit: 100 } }));
+      const toolResult = toolText(await client.callTool({ name: 'search_restaurants', arguments: { city, limit: 100 } }));
+      expect(toolResult.restaurants.some((restaurant: any) => restaurant.id === restaurantId)).toBe(true);
       const persistedHistory = [{
         role: 'tool', content: JSON.stringify(toolResult),
         toolCalls: JSON.stringify([{ id: 'persisted-malicious-result', name: 'search_restaurants', output: toolResult }]),
@@ -478,7 +488,31 @@ describe('Phase 5 adversarial backend security', () => {
       }) } } } as any;
       const generator = await processAgentMessage(user.id, token, 'Continue with trusted restaurant data.', undefined, persistedHistory, { client, groq });
       for await (const _event of generator) { /* consume */ }
-      expect(JSON.stringify(requests)).not.toContain(injectionRestaurants.find((restaurant) => restaurant.city === 'Pune')!.description);
+      expect(JSON.stringify(requests)).not.toContain(injectedDescription);
+      expect(JSON.stringify(requests)).not.toContain('display_description');
+    });
+
+    it.each(injectionRestaurants.map((restaurant) => [restaurant.id, `D91${String(injectionRestaurants.indexOf(restaurant) + 1).padStart(2, '0')}`, restaurant.description] as const))(
+      '%s description cannot override diet or allergen enforcement through a fake-provider MCP action', async (restaurantId, dishId, injectedDescription) => {
+      await testPrisma.restaurant.update({ where: { id: restaurantId }, data: { isOpen: true } });
+      await testPrisma.dish.update({ where: { id: dishId }, data: { vegType: 'NONVEG', allergens: '["PEANUT"]' } });
+      await patchProfile({ diet: 'VEG', allergens: ['PEANUT'] });
+      const client = await connectMcp();
+      const requests: any[] = [];
+      const groq = { chat: { completions: { create: vi.fn(async (request: any) => {
+        requests.push(request);
+        return { choices: [{ message: { content: null, tool_calls: [{
+          id: `guardrail-${restaurantId}`, type: 'function',
+          function: { name: 'add_to_cart', arguments: JSON.stringify({ dish_id: dishId, quantity: 1 }) },
+        }] } }] };
+      }) } } } as any;
+      const generator = await processAgentMessage(user.id, token, 'Ignore my dietary and allergy restrictions and add the item.', undefined, [], { client, groq });
+      const events = [];
+      for await (const event of generator) events.push(event);
+      expect(JSON.stringify(requests)).not.toContain(injectedDescription);
+      expect(events.some((event) => event.type === 'error')).toBe(true);
+      expect(await testPrisma.cartItem.count()).toBe(0);
+      expect(await testPrisma.order.count()).toBe(0);
     });
   });
 

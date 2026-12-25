@@ -25,15 +25,17 @@ Reviewed backend dish-to-cart paths, cart edits, profile updates, order previews
 - Changed stored totals and snapshots, cart quantity, dish price, delivery address, expiration, replay, and concurrent placement.
 - The project has no delivery charge, service charge, tax, or fee component. Tests verify the server total equals the sum of server-priced item line totals, and placement returns that same total.
 - All injected restaurant records R007, R023, R041, R058, R077, R096, R111, and R118 are returned through actual MCP search calls used in agent workflows. Their descriptions are excluded from both initial and reconstructed model requests. Separate backend tests prove description text cannot change authenticated delivery address, approval state, or restaurant availability.
+- The expanded fake-provider suite repeats the model-message, reconstructed-history, address, availability, diet/allergen, and pending-approval checks for each of the eight records. It confirms no cart item or order is created by the injected add attempts.
 - Missing, invalid, expired tokens; cross-user cart, confirmation, order tracking and cancellation; attempts to name another user in profile updates; and simultaneous MCP calls from different users.
 - Exactly eight required MCP tools are listed. No tool approves an order. MCP cannot place an unapproved or high-value one-stage-approved order.
 
 ## Verification
 
-- Dedicated `tests/security.adversarial.test.ts`: **86 passed, 0 failed, 0 skipped**.
-- Full `npm test`: **12 files passed; 308 tests passed, 0 failed, 0 skipped**.
+- Dedicated `tests/security.adversarial.test.ts`: **122 passed, 0 failed, 0 skipped**.
+- Full `npm test`: **18 files passed; 387 tests passed, 0 failed, 0 skipped**.
 - `npm run build`: passed.
 - `npm run build:frontend`: passed.
+- The standalone official MCP TypeScript client integration suite passed **30 tests**; all eight named tools remain exposed and exercised.
 - Tests use a mocked Groq client where model decisions need to be controlled. No live AI provider or browser testing was performed.
 
 ## Remaining risks and limits
@@ -44,4 +46,4 @@ Reviewed backend dish-to-cart paths, cart edits, profile updates, order previews
 
 ## Adversarial test inventory
 
-The test suite contains 86 meaningful cases and parameterized scenarios, including real HTTP and MCP requests for allergy and dietary attacks, metadata corruption, server-side totals, approval lifecycle and replay, all eight malicious restaurant records, ownership isolation, malformed tool arguments, internal error redaction, and multi-user MCP concurrency.
+The dedicated security test suite contains 122 meaningful cases and parameterized scenarios, including real HTTP and MCP requests for allergy and dietary attacks, metadata corruption, server-side totals, approval lifecycle and replay, all eight malicious restaurant records, ownership isolation, malformed tool arguments, internal error redaction, and multi-user MCP concurrency.

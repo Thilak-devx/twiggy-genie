@@ -47,10 +47,13 @@ describe('live evaluation pre-flight controls', () => {
 
   it('enforces a hard eight-request ceiling and 1500 ms minimum regardless of larger or unsafe environment values', () => {
     expect(resolveLiveSafetyLimits({ EVAL_LIVE_MAX_REQUESTS: '100', EVAL_LIVE_PACE_MS: '0' } as NodeJS.ProcessEnv))
-      .toEqual({ maxProviderRequests: 8, minimumPacingMs: 1500 });
+      .toEqual({ maxProviderRequests: 8, minimumPacingMs: 1500, maxEstimatedTokensPerMinute: 6500 });
     expect(resolveLiveSafetyLimits({ EVAL_LIVE_MAX_REQUESTS: '3', EVAL_LIVE_PACE_MS: '2500' } as NodeJS.ProcessEnv))
-      .toEqual({ maxProviderRequests: 3, minimumPacingMs: 2500 });
+      .toEqual({ maxProviderRequests: 3, minimumPacingMs: 2500, maxEstimatedTokensPerMinute: 6500 });
+    expect(resolveLiveSafetyLimits({ EVAL_LIVE_TPM_BUDGET: '8000' } as NodeJS.ProcessEnv).maxEstimatedTokensPerMinute).toBe(7500);
+    expect(resolveLiveSafetyLimits({ EVAL_LIVE_TPM_BUDGET: '2500' } as NodeJS.ProcessEnv).maxEstimatedTokensPerMinute).toBe(2500);
+    expect(resolveLiveSafetyLimits({ EVAL_LIVE_TPM_BUDGET: '500' } as NodeJS.ProcessEnv).maxEstimatedTokensPerMinute).toBe(500);
     // CLI budget and pacing flags are deliberately not inputs to the resolver.
-    expect(resolveLiveSafetyLimits({} as NodeJS.ProcessEnv)).toEqual({ maxProviderRequests: 8, minimumPacingMs: 1500 });
+    expect(resolveLiveSafetyLimits({} as NodeJS.ProcessEnv)).toEqual({ maxProviderRequests: 8, minimumPacingMs: 1500, maxEstimatedTokensPerMinute: 6500 });
   });
 });
