@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from './store';
-import { getAuthState, subscribeToAuth, loginUser, registerUser, logout } from './api';
+import { getAuthState, subscribeToAuth, loginUser, registerUser, logout, refreshAccessToken } from './api';
 import { Chat } from './Chat';
 import { CartDrawer } from './CartDrawer';
 import { ToolStatusPanel } from './ToolStatusPanel';
@@ -13,11 +13,27 @@ export function App() {
   const [showAuth, setShowAuth] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
   const [showOrderPreview, setShowOrderPreview] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
 
   useEffect(() => {
-    const auth = getAuthState();
-    setIsAuthenticated(!!auth.accessToken);
-    setIsLoading(false);
+    let active = true;
+    const restoreSession = async () => {
+      if (!getAuthState().accessToken) {
+        try {
+          await refreshAccessToken();
+        } catch {
+          // A missing or expired refresh cookie means the user is signed out.
+        }
+      }
+      if (active) {
+        setIsAuthenticated(!!getAuthState().accessToken);
+        setIsLoading(false);
+      }
+    };
+    void restoreSession();
+    return () => {
+      active = false;
+    };
   }, [setIsAuthenticated]);
 
   useEffect(() => {
@@ -30,12 +46,14 @@ export function App() {
   const handleLogin = async (data: { email: string; password: string }) => {
     await loginUser(data);
     setShowAuth(false);
+    setAuthError(null);
   };
 
   const handleRegister = async (data: {
     email: string;
     password: string;
     address?: string;
+    city?: string;
     lat?: number;
     lng?: number;
     diet?: string;
@@ -44,6 +62,7 @@ export function App() {
   }) => {
     await registerUser(data);
     setShowAuth(false);
+    setAuthError(null);
   };
 
   const handleLogout = async () => {
@@ -70,16 +89,20 @@ export function App() {
             <p className="text-gray-600">AI-powered food ordering agent</p>
           </div>
           <div className="space-y-4">
-            {!showRegister && (
+            {!showAuth && !showRegister && (
               <>
                 <button
-                  onClick={() => setShowAuth(true)}
+                  onClick={() => {
+                    setAuthError(null);
+                    setShowAuth(true);
+                  }}
                   className="w-full py-3 px-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
                 >
                   Login
                 </button>
                 <button
                   onClick={() => {
+                    setAuthError(null);
                     setShowAuth(true);
                     setShowRegister(true);
                   }}
@@ -89,15 +112,66 @@ export function App() {
                 </button>
               </>
             )}
+            {showAuth && !showRegister && (
+              <form
+                className="space-y-3"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  try {
+                    await handleLogin({ email: String(form.get('email')), password: String(form.get('password')) });
+                  } catch (error) {
+                    setAuthError(error instanceof Error ? error.message : 'Login failed. Please try again.');
+                  }
+                }}
+              >
+                <div>
+                  <label htmlFor="login-email" className="block text-sm font-medium text-gray-700">Email</label>
+                  <input id="login-email" name="email" type="email" required autoComplete="email" className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900" />
+                </div>
+                <div>
+                  <label htmlFor="login-password" className="block text-sm font-medium text-gray-700">Password</label>
+                  <input id="login-password" name="password" type="password" required autoComplete="current-password" className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900" />
+                </div>
+                {authError && <p role="alert" className="text-sm text-red-700">{authError}</p>}
+                <button type="submit" className="w-full py-3 px-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700">Login</button>
+                <button type="button" onClick={() => { setShowAuth(false); setAuthError(null); }} className="w-full py-3 px-4 text-gray-600 font-medium hover:text-gray-900">Back</button>
+              </form>
+            )}
             {showRegister && (
-              <div className="space-y-3">
+              <form
+                className="space-y-3"
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  const form = new FormData(event.currentTarget);
+                  try {
+                    await handleRegister({
+                      email: String(form.get('email')),
+                      password: String(form.get('password')),
+                      address: String(form.get('address') ?? '').trim() || undefined,
+                      city: String(form.get('city') ?? '').trim() || undefined,
+                      lat: 12.9716,
+                      lng: 77.5946,
+                      diet: 'VEG',
+                      allergens: [],
+                      defaultBudget: 10000,
+                    });
+                    setShowRegister(false);
+                  } catch (error) {
+                    setAuthError(error instanceof Error ? error.message : 'Registration failed. Please try again.');
+                  }
+                }}
+              >
                 <div>
                   <label htmlFor="register-email" className="block text-sm font-medium text-gray-700">
                     Email
                   </label>
                   <input
                     id="register-email"
+                    name="email"
                     type="email"
+                    required
+                    autoComplete="email"
                     placeholder="Email"
                     className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all"
                   />
@@ -108,7 +182,11 @@ export function App() {
                   </label>
                   <input
                     id="register-password"
+                    name="password"
                     type="password"
+                    minLength={8}
+                    required
+                    autoComplete="new-password"
                     placeholder="Password (min 8 chars)"
                     className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all"
                   />
@@ -119,7 +197,9 @@ export function App() {
                   </label>
                   <input
                     id="register-address"
+                    name="address"
                     type="text"
+                    autoComplete="street-address"
                     placeholder="Delivery Address"
                     className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all"
                   />
@@ -130,56 +210,35 @@ export function App() {
                   </label>
                   <input
                     id="register-city"
+                    name="city"
                     type="text"
+                    autoComplete="address-level2"
                     placeholder="City"
                     className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all"
                   />
                 </div>
-                <button
-                  onClick={async () => {
-                    const emailInput = document.getElementById(
-                      'register-email'
-                    ) as HTMLInputElement;
-                    const passwordInput = document.getElementById(
-                      'register-password'
-                    ) as HTMLInputElement;
-                    const addressInput = document.getElementById(
-                      'register-address'
-                    ) as HTMLInputElement;
-                    const cityInput = document.getElementById(
-                      'register-city'
-                    ) as HTMLInputElement;
-                    if (!emailInput || !passwordInput || !addressInput || !cityInput) return;
-                    await handleRegister({
-                      email: emailInput.value,
-                      password: passwordInput.value,
-                      address: addressInput.value,
-                      city: cityInput.value,
-                      lat: 12.9716,
-                      lng: 77.5946,
-                      diet: 'VEG',
-                      allergens: [],
-                      defaultBudget: 10000,
-                    });
-                    setShowRegister(false);
-                  }}
-                  className="w-full py-3 px-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
-                >
-                  Create Account
+                {authError && <p role="alert" className="text-sm text-red-700">{authError}</p>}
+                <button type="submit" className="w-full py-3 px-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors">
+                  Register
                 </button>
                 <button
+                  type="button"
                   onClick={() => setShowRegister(false)}
                   className="w-full py-3 px-4 text-gray-600 font-medium hover:text-gray-900"
                 >
                   Back to login
                 </button>
-              </div>
+              </form>
             )}
           </div>
           <p className="mt-6 text-sm text-gray-500 text-center">
             Already have an account?{' '}
             <button
-              onClick={() => setShowAuth(true)}
+              onClick={() => {
+                setAuthError(null);
+                setShowRegister(false);
+                setShowAuth(true);
+              }}
               className="text-blue-600 font-medium hover:underline"
             >
               Sign in

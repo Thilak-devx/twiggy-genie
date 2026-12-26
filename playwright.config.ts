@@ -1,48 +1,52 @@
 import { defineConfig, devices } from '@playwright/test';
+import { mkdtempSync } from 'node:fs';
+import path from 'node:path';
+
+const runtimeDirectory = mkdtempSync(path.join(process.cwd(), 'evaluation', '.runtime-playwright-'));
+const databaseUrl = `file:../evaluation/${path.basename(runtimeDirectory)}/e2e.db`;
 
 export default defineConfig({
   testDir: './tests/e2e',
-  fullyParallel: true,
+  fullyParallel: false,
   forbidOnly: !!process.env.CI,
-  retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 2 : undefined,
+  retries: 0,
+  workers: 1,
   reporter: 'html',
   use: {
-    baseURL: 'http://localhost:5173',
+    baseURL: 'http://127.0.0.1:5173',
     trace: 'on-first-retry',
   },
   // Start backend and frontend before tests, stop after
   webServer: [
     {
       name: 'backend',
-      command: 'npm run build && npm run start',
-      port: 3000,
+      command: 'npm run build && npx prisma db push --skip-generate && npm run db:seed && npm run start',
+      url: 'http://127.0.0.1:3000/ready',
       timeout: 120 * 1000,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       env: {
-        DATABASE_URL: 'file:./e2e-dev.db',
+        DATABASE_URL: databaseUrl,
         JWT_SECRET: 'e2e-test-secret-key-for-testing-only-min-32-chars-long',
         NODE_ENV: 'test',
         PORT: '3000',
-        HOST: '0.0.0.0',
+        HOST: '127.0.0.1',
         CONFIRMATION_EXPIRY_MINUTES: '10',
         TRAVEL_SPEED_KMH: '25',
         HIGH_TOTAL_THRESHOLD: '2000',
         ETA_BUFFER_MINUTES: '5',
-        AI_PROVIDER: 'groq',
-        // Dummy key - no live Groq calls will succeed, testing error handling
-        AI_API_KEY: 'e2e-dummy-key-not-for-live-use',
-        AI_MODEL: 'openai/gpt-oss-120b',
-        MCP_SERVER_URL: 'http://localhost:3000/mcp',
-        CORS_ORIGIN: 'http://localhost:5173',
+        AI_PROVIDER: 'mock',
+        AI_MODEL: 'twiggy-deterministic-mock',
+        RUST_LOG: 'info',
+        MCP_SERVER_URL: 'http://127.0.0.1:3000/mcp',
+        CORS_ORIGIN: 'http://127.0.0.1:5173',
       },
     },
     {
       name: 'frontend',
-      command: 'npm run dev:frontend',
-      port: 5173,
+      command: 'npm run dev:frontend -- --host 127.0.0.1 --strictPort',
+      url: 'http://127.0.0.1:5173',
       timeout: 120 * 1000,
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       env: {
         ...process.env,
       },

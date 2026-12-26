@@ -66,6 +66,7 @@ export async function registerUser(data: {
   email: string;
   password: string;
   address?: string;
+  city?: string;
   lat?: number;
   lng?: number;
   diet?: string;
@@ -321,7 +322,7 @@ export async function cancelOrder(args: { order_id: string }) {
  */
 export async function* streamAgent(
   message: string,
-  conversationId?: string,
+  conversationId?: string | null,
   signal?: AbortSignal,
 ): AsyncGenerator<AgentEvent, void, unknown> {
   const response = await authenticatedFetch(`${API_BASE}/agent/stream`, {
@@ -330,7 +331,7 @@ export async function* streamAgent(
       'Content-Type': 'application/json',
       ...(authState.accessToken ? { Authorization: `Bearer ${authState.accessToken}` } : {}),
     },
-    body: JSON.stringify({ message, conversationId }),
+    body: JSON.stringify({ message, ...(conversationId ? { conversationId } : {}) }),
     signal,
   });
 

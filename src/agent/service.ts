@@ -8,6 +8,7 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Groq } from 'groq-sdk';
+import { mockGroqProvider } from './mockProvider';
 
 // Agent event types for streaming
 export interface AgentEvent {
@@ -36,15 +37,18 @@ function getMcpClientUrl(): URL {
 
 function getAgentModel(): string {
   const provider = (process.env.AI_PROVIDER || 'groq').trim().toLowerCase();
-  if (provider !== 'groq') throw new Error('This application build supports Groq only.');
-  return process.env.AI_MODEL?.trim() || 'openai/gpt-oss-120b';
+  if (provider !== 'groq' && provider !== 'mock') throw new Error('This application build supports Groq or the local mock provider.');
+  return process.env.AI_MODEL?.trim() || (provider === 'mock' ? 'twiggy-deterministic-mock' : 'openai/gpt-oss-120b');
 }
 
 // Groq client
-let groqClient: Groq | null = null;
+let groqClient: any = null;
 
-function getGroqClient(): Groq {
+function getGroqClient(): any {
   if (!groqClient) {
+    if (process.env.AI_PROVIDER?.trim().toLowerCase() === 'mock') {
+      return mockGroqProvider;
+    }
     const apiKey = process.env.AI_API_KEY;
     if (!apiKey) {
       throw new Error('AI_API_KEY not configured. Set AI_API_KEY in .env');
