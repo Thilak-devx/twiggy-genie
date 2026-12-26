@@ -1,10 +1,10 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useApp } from './store';
-import { streamAgent } from './api';
+import { getCurrentCart, streamAgent } from './api';
 import { ChatMessage } from './ChatMessage';
 
 export function Chat() {
-  const { conversation, addTurn, setTurns, setCurrentConversation, cart } = useApp();
+  const { conversation, addTurn, setTurns, setCurrentConversation, cart, setCart } = useApp();
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -96,6 +96,11 @@ export function Chat() {
         });
       }
     } finally {
+      try {
+        setCart(await getCurrentCart());
+      } catch {
+        // Preserve the current view if a follow-up cart refresh is unavailable.
+      }
       setIsStreaming(false);
       abortControllerRef.current = null;
     }

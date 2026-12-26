@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from './store';
-import { getAuthState, subscribeToAuth, loginUser, registerUser, logout, refreshAccessToken } from './api';
+import { getAuthState, subscribeToAuth, loginUser, registerUser, logout, refreshAccessToken, getCurrentCart } from './api';
 import { Chat } from './Chat';
 import { CartDrawer } from './CartDrawer';
 import { ToolStatusPanel } from './ToolStatusPanel';
@@ -8,7 +8,7 @@ import { OrderPreview } from './OrderPreview';
 import { ClarificationDialog } from './ClarificationDialog';
 
 export function App() {
-  const { cart, setIsAuthenticated } = useApp();
+  const { cart, setCart, setIsAuthenticated, isAuthenticated } = useApp();
   const [isLoading, setIsLoading] = useState(true);
   const [showAuth, setShowAuth] = useState(false);
   const [showRegister, setShowRegister] = useState(false);
@@ -42,6 +42,30 @@ export function App() {
     });
     return unsub;
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    if (!isAuthenticated) {
+      setCart({
+        id: null,
+        userId: null,
+        restaurantId: null,
+        restaurantName: null,
+        status: null,
+        items: [],
+        total: 0,
+        itemCount: 0,
+      });
+      return () => { active = false; };
+    }
+
+    void getCurrentCart()
+      .then((currentCart) => { if (active) setCart(currentCart); })
+      .catch(() => {
+        if (active) setCart({ id: null, userId: null, restaurantId: null, restaurantName: null, status: null, items: [], total: 0, itemCount: 0 });
+      });
+    return () => { active = false; };
+  }, [isAuthenticated, setCart]);
 
   const handleLogin = async (data: { email: string; password: string }) => {
     await loginUser(data);

@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from './store';
-import { approveOrderConfirmation, placeOrder, previewOrder, ServerOrderPreview } from './api';
+import { approveOrderConfirmation, cancelOrder, placeOrder, previewOrder, ServerOrderPreview, trackOrder } from './api';
 
 type Phase = 'idle' | 'loading' | 'pending' | 'high_value' | 'approved' | 'placing' | 'complete';
 
@@ -12,6 +12,7 @@ export function OrderPreview({ isOpen, onClose }: { isOpen: boolean; onClose: ()
   const [preview, setPreview] = useState<ServerOrderPreview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [orderId, setOrderId] = useState<string | null>(null);
+  const [orderStatus, setOrderStatus] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -19,6 +20,7 @@ export function OrderPreview({ isOpen, onClose }: { isOpen: boolean; onClose: ()
       setPreview(null);
       setError(null);
       setOrderId(null);
+      setOrderStatus(null);
     }
   }, [isOpen]);
 
@@ -51,10 +53,33 @@ export function OrderPreview({ isOpen, onClose }: { isOpen: boolean; onClose: ()
         itemCount: 0,
       });
       setOrderId(result.order_id);
+      setOrderStatus(result.status);
       setPhase('complete');
     } catch (err) {
       setPhase('approved');
       setError(err instanceof Error ? err.message : 'Order placement failed.');
+    }
+  };
+
+  const refreshOrderStatus = async () => {
+    if (!orderId) return;
+    setError(null);
+    try {
+      const result = await trackOrder({ order_id: orderId });
+      setOrderStatus(result.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not track this order.');
+    }
+  };
+
+  const cancelPlacedOrder = async () => {
+    if (!orderId) return;
+    setError(null);
+    try {
+      const result = await cancelOrder({ order_id: orderId });
+      setOrderStatus(result.status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not cancel this order.');
     }
   };
 
@@ -174,7 +199,12 @@ export function OrderPreview({ isOpen, onClose }: { isOpen: boolean; onClose: ()
           <div className="space-y-4" role="status">
             <h3 className="text-lg font-semibold text-green-700">Order placed successfully</h3>
             <p className="text-sm text-gray-700">Order {orderId} at {preview.restaurant.name}</p>
+            <p className="text-sm text-gray-700">Order status: {orderStatus}</p>
             <p className="text-sm text-gray-700">Total {rupees(preview.total)} · estimated delivery {preview.eta_minutes} min</p>
+            <button type="button" onClick={refreshOrderStatus} className="w-full rounded-lg border border-blue-600 py-3 font-semibold text-blue-700 hover:bg-blue-50">Track order</button>
+            {orderStatus === 'PLACED' || orderStatus === 'ACCEPTED' ? (
+              <button type="button" onClick={cancelPlacedOrder} className="w-full rounded-lg border border-red-600 py-3 font-semibold text-red-700 hover:bg-red-50">Cancel order</button>
+            ) : null}
             <button type="button" onClick={onClose} className="w-full rounded-lg bg-blue-600 py-3 font-semibold text-white hover:bg-blue-700">Done</button>
           </div>
         )}

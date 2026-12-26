@@ -70,7 +70,9 @@ export class MockGroqProvider {
 
   private selectTool(message: string, availableTools: string[]): { name: string; args: any } | null {
     if (availableTools.includes('add_to_cart') && message.includes('add')) {
-      return { name: 'add_to_cart', args: { dish_id: 'D0001', quantity: 1 } };
+      const dishId = message.match(/\bD\d{4}\b/i)?.[0]?.toUpperCase() ?? 'D0001';
+      const quantity = message.match(/\b(?:quantity|qty)\s*(?:of\s*)?(\d+)\b/i)?.[1];
+      return { name: 'add_to_cart', args: { dish_id: dishId, quantity: quantity ? Number(quantity) : 1 } };
     }
 
     if (availableTools.includes('get_menu') && message.includes('menu')) {

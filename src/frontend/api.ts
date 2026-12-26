@@ -162,7 +162,10 @@ async function authenticatedFetch(
 async function callMcpTool<T>(name: string, args: Record<string, unknown>): Promise<T> {
   const response = await authenticatedFetch(`${MCP_BASE}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    },
     body: JSON.stringify({
       jsonrpc: '2.0',
       method: 'tools/call',
@@ -200,7 +203,7 @@ export async function searchRestaurants(args: {
 }) {
   const response = await authenticatedFetch(`${MCP_BASE}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({
       jsonrpc: '2.0',
       method: 'tools/call',
@@ -214,7 +217,7 @@ export async function searchRestaurants(args: {
 export async function getMenu(args: { restaurant_id: string }) {
   const response = await authenticatedFetch(`${MCP_BASE}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({
       jsonrpc: '2.0',
       method: 'tools/call',
@@ -228,7 +231,7 @@ export async function getMenu(args: { restaurant_id: string }) {
 export async function addToCart(args: { dish_id: string; quantity?: number }) {
   const response = await authenticatedFetch(`${MCP_BASE}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({
       jsonrpc: '2.0',
       method: 'tools/call',
@@ -242,7 +245,7 @@ export async function addToCart(args: { dish_id: string; quantity?: number }) {
 export async function viewCart() {
   const response = await authenticatedFetch(`${MCP_BASE}`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({
       jsonrpc: '2.0',
       method: 'tools/call',
@@ -251,6 +254,50 @@ export async function viewCart() {
     }),
   });
   return response.json();
+}
+
+export interface CurrentCart {
+  id: string;
+  userId: string;
+  restaurantId: string | null;
+  restaurantName: string | null;
+  status: string;
+  items: Array<{
+    id: string;
+    dishId: string;
+    dishName: string;
+    quantity: number;
+    price: number;
+    lineTotal: number;
+    allergens: string[];
+    prepMinutes: number;
+  }>;
+  total: number;
+  itemCount: number;
+};
+
+async function cartRequest(url: string, method: string, body?: unknown): Promise<CurrentCart> {
+  const response = await authenticatedFetch(`${API_BASE}${url}`, {
+    method,
+    ...(body === undefined ? {} : {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  });
+  const result = await handleResponse<{ cart: CurrentCart }>(response);
+  return result.cart;
+}
+
+export function getCurrentCart(): Promise<CurrentCart> {
+  return cartRequest('/cart', 'GET');
+}
+
+export function updateCurrentCartItem(dishId: string, quantity: number): Promise<CurrentCart> {
+  return cartRequest(`/cart/items/${encodeURIComponent(dishId)}`, 'PATCH', { quantity });
+}
+
+export function removeCurrentCartItem(dishId: string): Promise<CurrentCart> {
+  return cartRequest(`/cart/items/${encodeURIComponent(dishId)}`, 'DELETE');
 }
 
 export interface ServerOrderPreview {
@@ -289,32 +336,22 @@ export async function approveOrderConfirmation(
   }>(response);
 }
 
-export async function trackOrder(args: { order_id: string }) {
-  const response = await authenticatedFetch(`${MCP_BASE}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      method: 'tools/call',
-      params: { name: 'track_order', arguments: args },
-      id: Date.now(),
-    }),
-  });
-  return response.json();
+export interface TrackedOrder {
+  order_id: string;
+  status: string;
+  eta_minutes: number;
+  total: number;
+  items: Array<{ dishId: string; dishName: string; quantity: number; price: number; lineTotal: number }>;
+  restaurant: { id: string; name: string } | null;
+  created_at: string;
 }
 
-export async function cancelOrder(args: { order_id: string }) {
-  const response = await authenticatedFetch(`${MCP_BASE}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      jsonrpc: '2.0',
-      method: 'tools/call',
-      params: { name: 'cancel_order', arguments: args },
-      id: Date.now(),
-    }),
-  });
-  return response.json();
+export function trackOrder(args: { order_id: string }): Promise<TrackedOrder> {
+  return callMcpTool<TrackedOrder>('track_order', args);
+}
+
+export function cancelOrder(args: { order_id: string }): Promise<{ order_id: string; status: string }> {
+  return callMcpTool<{ order_id: string; status: string }>('cancel_order', args);
 }
 
 /**

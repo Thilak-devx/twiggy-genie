@@ -3,7 +3,9 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 
 test('registration diagnostic captures browser and API evidence without storing credentials', async ({ page, request }) => {
-  const evidenceDirectory = path.resolve('evaluation/browser-evidence/registration-diagnostic');
+  const evidenceDirectory = path.resolve(
+    process.env.PLAYWRIGHT_EVIDENCE_DIR ?? 'evaluation/browser-evidence/registration-diagnostic',
+  );
   mkdirSync(evidenceDirectory, { recursive: true });
   const evidence: Record<string, unknown> = {
     consoleErrors: [],
