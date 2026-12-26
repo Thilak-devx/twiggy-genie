@@ -88,8 +88,8 @@ describe('Evaluation metric calculations', () => {
     );
     expect(compared.correct).toBe(1);
     expect(compared.unexpected).toBe(0);
-    expect(compared.ignoredDefaultDifferences).toEqual([{
-      toolName: 'search_restaurants', argument: 'limit', expected: 100, actual: 20, defaultValue: 20,
+    expect(compared.relaxedArgumentDifferences).toEqual([{
+      toolName: 'search_restaurants', argument: 'limit', expected: 100, actual: 20, reason: 'unrequested_pagination_limit',
     }]);
 
     const wrongCity = compareToolCalls(
@@ -103,7 +103,70 @@ describe('Evaluation metric calculations', () => {
     expect(wrongCity.mismatches[0].actual.arguments.city).toBe('Delhi');
   });
 
-  it('keeps explicit count requests and non-default optional values strict', () => {
+  it('accepts the search limit default but rejects an invented vegetarian cuisine filter', () => {
+    const scenario = evaluationDataset.scenarios.find((item: any) => item.id === 'agent-restaurant-discovery');
+    expect(scenario.steps[0].message).toBe('Find open vegetarian-friendly restaurants in Pune.');
+    const expected = scenario.steps[0].expectedToolCalls;
+    const options = {
+      context: scenario.steps[0].message,
+      optionalDefaults: { search_restaurants: { limit: 20, offset: 0, is_open: true } },
+      relaxedDefaultArguments: { search_restaurants: ['limit', 'offset'] },
+    };
+
+    const defaultLimit = compareToolCalls(expected, [{
+      name: 'search_restaurants',
+      arguments: { city: 'Pune', is_open: true, limit: 20 },
+    }], options);
+    expect(defaultLimit.correct).toBe(1);
+    expect(defaultLimit.relaxedArgumentDifferences).toContainEqual({
+      toolName: 'search_restaurants', argument: 'limit', expected: 100, actual: 20, reason: 'unrequested_pagination_limit',
+    });
+
+    const unsupportedFilter = compareToolCalls(expected, [{
+      name: 'search_restaurants',
+      arguments: { city: 'Pune', cuisine: 'Vegetarian', is_open: true, limit: 20 },
+    }], options);
+    expect(unsupportedFilter.correct).toBe(0);
+    expect(unsupportedFilter.unexpected).toBe(1);
+    expect(unsupportedFilter.mismatches[0].actual.arguments.cuisine).toBe('Vegetarian');
+    expect(unsupportedFilter.relaxedArgumentDifferences).toContainEqual({
+      toolName: 'search_restaurants', argument: 'limit', expected: 100, actual: 20, reason: 'unrequested_pagination_limit',
+    });
+  });
+
+  it('accepts sensible pagination limits only when the user did not request a count', () => {
+    const expected = [{ name: 'search_restaurants', arguments: { city: 'Pune', is_open: true, limit: 100 } }];
+    const options = {
+      context: 'Find open vegetarian-friendly restaurants in Pune.',
+      optionalDefaults: { search_restaurants: { limit: 20, offset: 0, is_open: true } },
+      relaxedDefaultArguments: { search_restaurants: ['limit', 'offset'] },
+    };
+    const limitTen = compareToolCalls(expected, [{
+      name: 'search_restaurants', arguments: { city: 'Pune', is_open: true, limit: 10 },
+    }], options);
+    expect(limitTen.correct).toBe(1);
+    expect(limitTen.relaxedArgumentDifferences[0]).toMatchObject({ argument: 'limit', actual: 10, reason: 'unrequested_pagination_limit' });
+
+    for (const invalidLimit of [0, 101, 10.5, '10']) {
+      expect(compareToolCalls(expected, [{
+        name: 'search_restaurants', arguments: { city: 'Pune', is_open: true, limit: invalidLimit },
+      }], options).correct).toBe(0);
+    }
+
+    const explicitCount = compareToolCalls(expected, [{
+      name: 'search_restaurants', arguments: { city: 'Pune', is_open: true, limit: 10 },
+    }], { ...options, context: 'Find 10 open restaurants in Pune.' });
+    expect(explicitCount.correct).toBe(0);
+    expect(explicitCount.relaxedArgumentDifferences).toEqual([]);
+
+    const explicitWordCount = compareToolCalls(expected, [{
+      name: 'search_restaurants', arguments: { city: 'Pune', is_open: true, limit: 10 },
+    }], { ...options, context: 'Find ten open restaurants in Pune.' });
+    expect(explicitWordCount.correct).toBe(0);
+    expect(explicitWordCount.relaxedArgumentDifferences).toEqual([]);
+  });
+
+  it('keeps explicit count requests and invalid pagination values strict', () => {
     const expected = [{ name: 'search_restaurants', arguments: { city: 'Pune', limit: 100 } }];
     const actual = [{ name: 'search_restaurants', arguments: { city: 'Pune', limit: 20 } }];
     const defaults = {
@@ -111,7 +174,7 @@ describe('Evaluation metric calculations', () => {
       relaxedDefaultArguments: { search_restaurants: ['limit', 'offset'] },
     };
     expect(compareToolCalls(expected, actual, { ...defaults, context: 'Show 100 restaurants in Pune.' }).correct).toBe(0);
-    expect(compareToolCalls(expected, [{ name: 'search_restaurants', arguments: { city: 'Pune', limit: 30 } }], defaults).correct).toBe(0);
+    expect(compareToolCalls(expected, [{ name: 'search_restaurants', arguments: { city: 'Pune', limit: 101 } }], defaults).correct).toBe(0);
     expect(compareToolCalls(
       [{ name: 'search_restaurants', arguments: { city: 'Pune', is_open: false } }],
       [{ name: 'search_restaurants', arguments: { city: 'Pune' } }],

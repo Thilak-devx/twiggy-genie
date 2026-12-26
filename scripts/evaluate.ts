@@ -850,10 +850,10 @@ function renderMarkdown(result: Json): string {
       const status = comparison.expected.length === 0 && comparison.actual.length === 0
         ? 'no tool expected or observed'
         : matched
-          ? comparison.ignoredDefaultDifferences?.length
-            ? `matched; tolerated optional default ${JSON.stringify(comparison.ignoredDefaultDifferences)}`
+          ? comparison.relaxedArgumentDifferences?.length
+            ? `matched; accepted unrequested pagination/default values ${JSON.stringify(comparison.relaxedArgumentDifferences)}`
             : 'matched'
-          : `mismatch (${comparison.unexpected} unexpected)`;
+          : `mismatch (${comparison.unexpected} unexpected)${comparison.relaxedArgumentDifferences?.length ? `; accepted unrequested pagination/default values ${JSON.stringify(comparison.relaxedArgumentDifferences)}` : ''}`;
       return `| ${scenario.id} | ${cell(comparison.stepId)} | ${cell(JSON.stringify(comparison.expected))} | ${cell(JSON.stringify(comparison.actual))} | ${status} |`;
     })),
     '', '## Provider request evidence', '', '| Scenario | HTTP | Model | Latency (ms) | Completion | Usage | Model tool calls with arguments | Token reservation | Error / retry |', '|---|---:|---|---:|---|---|---|---:|---|',

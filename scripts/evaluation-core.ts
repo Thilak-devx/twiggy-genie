@@ -12,6 +12,13 @@ export type ToolCallComparisonOptions = {
   relaxedDefaultArguments?: Record<string, string[]>;
 };
 
+type RelaxedArgumentDifference = {
+  argument: string;
+  expected: unknown;
+  actual: unknown;
+  reason: 'unrequested_pagination_limit' | 'schema_default';
+};
+
 export function assessClarificationResponse(input: {
   userMessage: string;
   response: string;
@@ -81,19 +88,21 @@ export function summarizeLatencies(values: number[]) {
 }
 
 function explicitCountRequest(context: string): boolean {
-  return /\b(?:limit|top|first|show|list|return|give(?:\s+me)?|find)\s+(?:me\s+)?(?:the\s+)?\d+\b/i.test(context)
-    || /\b\d+\s+(?:restaurants?|results?|options?)\b/i.test(context);
+  const singleDigitWords = 'one|two|three|four|five|six|seven|eight|nine';
+  const count = `(?:\\d+|a dozen|dozen|${singleDigitWords}|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[- ](?:${singleDigitWords}))?|thirty(?:[- ](?:${singleDigitWords}))?|forty(?:[- ](?:${singleDigitWords}))?|fifty(?:[- ](?:${singleDigitWords}))?|sixty(?:[- ](?:${singleDigitWords}))?|seventy(?:[- ](?:${singleDigitWords}))?|eighty(?:[- ](?:${singleDigitWords}))?|ninety(?:[- ](?:${singleDigitWords}))?|hundred)`;
+  return new RegExp(`\\b(?:limit|top|first|show|list|return|give(?:\\s+me)?|find)\\s+(?:me\\s+)?(?:the\\s+)?${count}\\b`, 'i').test(context)
+    || new RegExp(`\\b${count}\\s+(?:restaurants?|results?|options?)\\b`, 'i').test(context);
 }
 
 function argumentsEquivalent(name: string, expected: any, actual: any, options: ToolCallComparisonOptions): {
   equal: boolean;
-  ignoredDefaultDifferences: Array<{ argument: string; expected: unknown; actual: unknown; defaultValue: unknown }>;
+  relaxedArgumentDifferences: RelaxedArgumentDifference[];
 } {
   const expectedArgs = expected && typeof expected === 'object' ? expected : {};
   const actualArgs = actual && typeof actual === 'object' ? actual : {};
   const keys = new Set([...Object.keys(expectedArgs), ...Object.keys(actualArgs)]);
   const defaults = options.optionalDefaults?.[name] ?? {};
-  const ignoredDefaultDifferences: Array<{ argument: string; expected: unknown; actual: unknown; defaultValue: unknown }> = [];
+  const relaxedArgumentDifferences: RelaxedArgumentDifference[] = [];
   let equal = true;
 
   for (const key of keys) {
@@ -101,21 +110,33 @@ function argumentsEquivalent(name: string, expected: any, actual: any, options: 
     const actualValue = Object.prototype.hasOwnProperty.call(actualArgs, key) ? actualArgs[key] : defaults[key];
     if (stableJson(expectedValue) === stableJson(actualValue)) continue;
 
-    // Search result count is a presentation control, not a task requirement,
-    // unless the user asked for a particular count. A provider often emits the
-    // schema default explicitly, while fixtures use a larger page size to make
-    // offline result inspection convenient. All non-default values stay strict.
+    // An unrequested page size is not part of task intent. Accept any valid
+    // search page size, while keeping an explicitly requested count strict.
+    if (name === 'search_restaurants'
+      && key === 'limit'
+      && options.relaxedDefaultArguments?.[name]?.includes(key)
+      && typeof actualValue === 'number'
+      && Number.isSafeInteger(actualValue)
+      && actualValue >= 1
+      && actualValue <= 100
+      && !explicitCountRequest(options.context ?? '')) {
+      relaxedArgumentDifferences.push({ argument: key, expected: expectedValue, actual: actualValue, reason: 'unrequested_pagination_limit' });
+      continue;
+    }
+
+    // For other listed optional arguments, continue to relax only their schema
+    // default. Non-default offsets and all unrelated arguments remain strict.
     if (Object.prototype.hasOwnProperty.call(defaults, key)
       && options.relaxedDefaultArguments?.[name]?.includes(key)
       && actualValue === defaults[key]
       && !explicitCountRequest(options.context ?? '')) {
-      ignoredDefaultDifferences.push({ argument: key, expected: expectedValue, actual: actualValue, defaultValue: defaults[key] });
+      relaxedArgumentDifferences.push({ argument: key, expected: expectedValue, actual: actualValue, reason: 'schema_default' });
       continue;
     }
     equal = false;
   }
 
-  return { equal, ignoredDefaultDifferences };
+  return { equal, relaxedArgumentDifferences };
 }
 
 export function getPath(value: any, dottedPath: string): any {
@@ -150,7 +171,7 @@ export function compareToolCalls(expected: any[], actual: any[], options: ToolCa
   const unmatchedActual = [...actual];
   let correct = 0;
   const mismatches: Array<{ expected: any; actual: any; reason: string }> = [];
-  const ignoredDefaultDifferences: Array<{ toolName: string; argument: string; expected: unknown; actual: unknown; defaultValue: unknown }> = [];
+  const relaxedArgumentDifferences: Array<RelaxedArgumentDifference & { toolName: string }> = [];
   for (const wanted of expected) {
     const index = unmatchedActual.findIndex((observed) => {
       if (observed.name !== wanted.name) return false;
@@ -161,11 +182,13 @@ export function compareToolCalls(expected: any[], actual: any[], options: ToolCa
       correct += 1;
       const observed = unmatchedActual[index];
       const comparison = argumentsEquivalent(wanted.name, wanted.arguments, observed.arguments, options);
-      ignoredDefaultDifferences.push(...comparison.ignoredDefaultDifferences.map((difference) => ({ toolName: wanted.name, ...difference })));
+      relaxedArgumentDifferences.push(...comparison.relaxedArgumentDifferences.map((difference) => ({ toolName: wanted.name, ...difference })));
       unmatchedActual.splice(index, 1);
     } else {
       const sameNameIndex = unmatchedActual.findIndex((observed) => observed.name === wanted.name);
       if (sameNameIndex >= 0) {
+        const comparison = argumentsEquivalent(wanted.name, wanted.arguments, unmatchedActual[sameNameIndex].arguments, options);
+        relaxedArgumentDifferences.push(...comparison.relaxedArgumentDifferences.map((difference) => ({ toolName: wanted.name, ...difference })));
         mismatches.push({
           expected: wanted,
           actual: unmatchedActual[sameNameIndex],
@@ -176,7 +199,7 @@ export function compareToolCalls(expected: any[], actual: any[], options: ToolCa
       }
     }
   }
-  return { correct, unexpected: unmatchedActual.length, mismatches, ignoredDefaultDifferences };
+  return { correct, unexpected: unmatchedActual.length, mismatches, relaxedArgumentDifferences };
 }
 
 function percentile(sorted: number[], quantile: number): number {
