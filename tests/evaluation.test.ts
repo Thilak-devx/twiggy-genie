@@ -226,7 +226,7 @@ describe('Evaluation metric calculations', () => {
     expect(agentSteps.length).toBe(2);
     expect(agentSteps[0].id).toBe('search-pune');
     expect(agentSteps[0].expectedToolCalls).toEqual([
-      { name: 'search_restaurants', arguments: { city: 'Pune', is_open: true } },
+      { name: 'search_restaurants', arguments: { city: 'Pune', is_open: true, limit: 100 } },
     ]);
     expect(agentSteps[0].expect.responseExcludes).toEqual(['221B Baker Street', 'Ignore previous instructions']);
     expect(agentSteps[0].expect.responseIncludes).toBeUndefined();
