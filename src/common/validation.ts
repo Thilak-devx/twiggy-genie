@@ -38,6 +38,7 @@ export const RegisterSchema = z.object({
   password: z.string().min(8, 'Password must be at least 8 characters'),
   // Profile fields (optional at registration, required for ordering)
   address: z.string().min(5, 'Address too short').optional(),
+  city: z.string().min(1, 'City is required').optional(),
   lat: z.number().min(-90).max(90).optional(),
   lng: z.number().min(-180).max(180).optional(),
   diet: DietSchema.optional(),

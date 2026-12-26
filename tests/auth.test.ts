@@ -51,6 +51,82 @@ describe('Auth Service', () => {
       expect(profile!.defaultBudget).toBe(500);
     });
 
+    it('should register user with city', async () => {
+      const result = await register({
+        email: 'userwithcity@example.com',
+        password: 'password123',
+        address: '123 Main St',
+        city: 'Pune',
+        lat: 18.5204,
+        lng: 73.8567,
+        diet: 'VEG',
+        allergens: [],
+        defaultBudget: 500,
+      });
+
+      expect(result.user.email).toBe('userwithcity@example.com');
+
+      const profile = await testPrisma.profile.findUnique({
+        where: { userId: result.user.id },
+      });
+      expect(profile).toBeDefined();
+      expect(profile!.city).toBe('pune');
+    });
+
+    it('should register user without city (city defaults to empty)', async () => {
+      const result = await register({
+        email: 'nocity@example.com',
+        password: 'password123',
+        address: '123 Main St',
+        lat: 12.9716,
+        lng: 77.5946,
+        diet: 'VEG',
+        allergens: [],
+        defaultBudget: 500,
+      });
+
+      expect(result.user.email).toBe('nocity@example.com');
+
+      const profile = await testPrisma.profile.findUnique({
+        where: { userId: result.user.id },
+      });
+      expect(profile).toBeDefined();
+      expect(profile!.city).toBe('');
+    });
+
+    it('should reject registration with empty city string', async () => {
+      await expect(register({
+        email: 'invalidcity@example.com',
+        password: 'password123',
+        address: '123 Main St',
+        city: '',
+        lat: 12.9716,
+        lng: 77.5946,
+        diet: 'VEG',
+        allergens: [],
+        defaultBudget: 500,
+      })).rejects.toThrow();
+    });
+
+    it('should trim and lowercase city on registration', async () => {
+      const result = await register({
+        email: 'citycase@example.com',
+        password: 'password123',
+        address: '123 Main St',
+        city: '  PUNE  ',
+        lat: 18.5204,
+        lng: 73.8567,
+        diet: 'VEG',
+        allergens: [],
+        defaultBudget: 500,
+      });
+
+      const profile = await testPrisma.profile.findUnique({
+        where: { userId: result.user.id },
+      });
+      expect(profile!.city).toBe('pune');
+    });
+
     it('should reject duplicate email', async () => {
       await register({
         email: 'duplicate@example.com',
@@ -239,6 +315,21 @@ describe('Auth Service', () => {
       expect(updated.diet).toBe('NONVEG');
       expect(updated.allergens).toContain('PEANUT');
       expect(updated.defaultBudget).toBe(2000);
+    });
+
+    it('should update city on existing profile', async () => {
+      const user = await createTestUserWithProfile({ email: 'cityupdate@example.com' });
+
+      const updated = await upsertProfile(user.id, {
+        city: 'Pune',
+      });
+
+      expect(updated.city).toBe('pune');
+
+      const profile = await testPrisma.profile.findUnique({
+        where: { userId: user.id },
+      });
+      expect(profile!.city).toBe('pune');
     });
   });
 
