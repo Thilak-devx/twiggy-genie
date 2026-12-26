@@ -11,6 +11,7 @@ export function App() {
   const { cart, setIsAuthenticated } = useApp();
   const [isLoading, setIsLoading] = useState(true);
   const [showAuth, setShowAuth] = useState(false);
+  const [showRegister, setShowRegister] = useState(false);
   const [showOrderPreview, setShowOrderPreview] = useState(false);
 
   useEffect(() => {
@@ -69,18 +70,111 @@ export function App() {
             <p className="text-gray-600">AI-powered food ordering agent</p>
           </div>
           <div className="space-y-4">
-            <button
-              onClick={() => setShowAuth(true)}
-              className="w-full py-3 px-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
-            >
-              Login
-            </button>
-            <button
-              onClick={() => setShowAuth(true)}
-              className="w-full py-3 px-4 bg-white border border-gray-300 text-gray-700 rounded-lg font-medium hover:bg-gray-50 transition-colors"
-            >
-              Register
-            </button>
+            {!showRegister && (
+              <>
+                <button
+                  onClick={() => setShowAuth(true)}
+                  className="w-full py-3 px-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
+                >
+                  Login
+                </button>
+                <button
+                  onClick={() => {
+                    setShowAuth(true);
+                    setShowRegister(true);
+                  }}
+                  className="w-full py-3 px-4 bg-white border border-gray-300 text-gray-700 rounded-lg font-medium hover:bg-gray-50 transition-colors"
+                >
+                  Register
+                </button>
+              </>
+            )}
+            {showRegister && (
+              <div className="space-y-3">
+                <div>
+                  <label htmlFor="register-email" className="block text-sm font-medium text-gray-700">
+                    Email
+                  </label>
+                  <input
+                    id="register-email"
+                    type="email"
+                    placeholder="Email"
+                    className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="register-password" className="block text-sm font-medium text-gray-700">
+                    Password
+                  </label>
+                  <input
+                    id="register-password"
+                    type="password"
+                    placeholder="Password (min 8 chars)"
+                    className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="register-address" className="block text-sm font-medium text-gray-700">
+                    Delivery Address
+                  </label>
+                  <input
+                    id="register-address"
+                    type="text"
+                    placeholder="Delivery Address"
+                    className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="register-city" className="block text-sm font-medium text-gray-700">
+                    City
+                  </label>
+                  <input
+                    id="register-city"
+                    type="text"
+                    placeholder="City"
+                    className="w-full py-3 px-4 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-500 focus:ring-2 focus:ring-blue-600 focus:border-blue-600 outline-none transition-all"
+                  />
+                </div>
+                <button
+                  onClick={async () => {
+                    const emailInput = document.getElementById(
+                      'register-email'
+                    ) as HTMLInputElement;
+                    const passwordInput = document.getElementById(
+                      'register-password'
+                    ) as HTMLInputElement;
+                    const addressInput = document.getElementById(
+                      'register-address'
+                    ) as HTMLInputElement;
+                    const cityInput = document.getElementById(
+                      'register-city'
+                    ) as HTMLInputElement;
+                    if (!emailInput || !passwordInput || !addressInput || !cityInput) return;
+                    await handleRegister({
+                      email: emailInput.value,
+                      password: passwordInput.value,
+                      address: addressInput.value,
+                      city: cityInput.value,
+                      lat: 12.9716,
+                      lng: 77.5946,
+                      diet: 'VEG',
+                      allergens: [],
+                      defaultBudget: 10000,
+                    });
+                    setShowRegister(false);
+                  }}
+                  className="w-full py-3 px-4 bg-blue-600 text-white rounded-lg font-medium hover:bg-blue-700 transition-colors"
+                >
+                  Create Account
+                </button>
+                <button
+                  onClick={() => setShowRegister(false)}
+                  className="w-full py-3 px-4 text-gray-600 font-medium hover:text-gray-900"
+                >
+                  Back to login
+                </button>
+              </div>
+            )}
           </div>
           <p className="mt-6 text-sm text-gray-500 text-center">
             Already have an account?{' '}
