@@ -1,6 +1,6 @@
 # Deployment preparation
 
-This guide prepares a deployment without selecting a hosting vendor or creating a billing obligation. No production deployment or existing-database migration is performed by these steps.
+This guide prepares a controlled hackathon demo deployment without selecting a hosting vendor or creating a billing obligation. Twiggy Genie simulates commerce and order lifecycle only: it does not integrate with restaurants, process payments, dispatch couriers, or fulfill food orders. No production deployment or existing-database migration is performed by these steps.
 
 ## Production prerequisites
 
@@ -10,8 +10,8 @@ This guide prepares a deployment without selecting a hosting vendor or creating 
 - A long random `JWT_SECRET` (at least 32 characters) stored in the deployment secret manager.
 - `DATABASE_URL` pointed at a new or reviewed SQLite database on durable storage.
 - `CORS_ORIGIN` set to exactly the frontend origin, without a path or trailing slash.
-- Optional Groq `AI_API_KEY` only if live agent calls are expected. `AI_PROVIDER=groq` and `AI_MODEL` must identify a Groq-supported model. Do not configure an alternate provider; this build does not implement one.
-- `MCP_SERVER_URL` reachable by the backend agent and resolving to this application's `/mcp` endpoint. Keep it on a private/internal address when possible.
+- For live agent mode, `AI_PROVIDER=groq`, a non-empty `AI_API_KEY`, and `MCP_SERVER_URL` are required at startup. `AI_MODEL` may use the built-in default or name a model enabled for the account. `MCP_SERVER_URL` must be an HTTP(S) URL for this application's exact `/mcp` path and reachable by the backend agent. Keep it on a private/internal address when possible. Mock mode is suitable for deterministic offline/demo operation and makes no provider requests.
+- Optional `TRUST_PROXY` as comma-separated trusted IP/CIDR entries when the app is behind a reverse proxy. Configure it only if the proxy removes untrusted forwarded-address headers and writes its own. Do not use a broad trust setting for directly reachable app servers.
 
 The entry point loads `.env` for local use. In a deployment, inject the variables through the platform environment/secret facility. Never put real values in `.env.example`, source control, command output, or support logs.
 
@@ -55,19 +55,19 @@ npm run build:frontend
 npm start
 ```
 
-`npm start` runs `dist/index.js` and binds to `HOST`/`PORT` (defaults `0.0.0.0:3000`). Host the generated `dist-frontend` assets on the same site or configure the reverse proxy to route `/api/*` and `/mcp` to the Fastify process. Keep `MCP_SERVER_URL` aligned with the backend path reachable from that process. Do not expose any token or API key in frontend build variables.
+`npm start` runs `dist/index.js` and binds to `HOST`/`PORT` (defaults `0.0.0.0:3000`). Host the generated `dist-frontend` assets on the same site or configure the reverse proxy to route `/api/*` and `/mcp` to the Fastify process. Keep `MCP_SERVER_URL` aligned with the backend path reachable from that process. Do not expose any token or API key in frontend build variables. The backend must run as one persistent process with its SQLite file on a durable persistent volume mounted at the configured database path. Ephemeral serverless instances and multiple app replicas are not supported by this SQLite plus in-process simulator design.
 
-The current order lifecycle simulator is process-local. Run one instance only. Multiple workers could advance the same order independently; persistent scheduling/locking would be needed before horizontal scaling.
+The order lifecycle simulator is process-local. Run one instance only: conditional updates prevent stale writes, but multiple instances can still advance successive lifecycle stages faster than intended. Distributed scheduling and coordination would be needed before horizontal scaling.
 
 ## Routes and verification
 
 - `GET /health`: process liveness only.
-- `GET /ready`: Prisma database connectivity; returns 503 when the query fails.
+- `GET /ready`: verifies connectivity and required schema fields across application models; returns a generic 503 when a required query fails. It makes no AI calls.
 - `/api/*`: authenticated application API where required.
 - `/mcp`: official Streamable HTTP endpoint. Include a valid access token in `Authorization: Bearer ...` for MCP protocol requests.
 - `/api/agent/stream`: authenticated SSE agent entry point; requires configured Groq credentials when a real model call is requested.
 
-After startup, check `/health` and `/ready` from the same network path used by the deployment probe. Then verify registration/login in a disposable account, restaurant search/menu, cart preview, a low-value approval/order, and (in a disposable staging database) a high-value two-approval flow. A successful liveness response is not proof of valid Groq credentials. Model availability and live inference require separate provider checks.
+After startup, check `/health` and `/ready` from the same network path used by the deployment probe. Then verify registration/login in a disposable account, restaurant search/menu, cart preview, and simulated order approval/tracking using only demo data. A successful liveness/readiness response is not proof of valid Groq credentials. Model availability and live inference require separate provider checks.
 
 ## Rollback
 
@@ -84,6 +84,6 @@ This rollback is a restore procedure, not a guarantee that every future schema c
 - A specific host, domain, persistent volume, backup policy, and secret manager remain operator choices.
 - Existing `prisma/dev.db` has schema drift and no migration history; it is not deployment-ready without the separately reviewed copy-first baseline procedure.
 - SQLite and the in-process simulator limit the app to one durable instance.
-- No rate limiter/account lockout is configured.
+- Login, registration, and refresh use basic process-local IP throttling (20 login requests per 15 minutes, 10 registrations per hour, and 60 refresh requests per 15 minutes). This is not distributed protection and resets on process restart. No account-specific lockout is applied. Correct trusted-proxy configuration is required to avoid treating all users as one IP behind a reverse proxy.
 - Groq credentials, model availability, actual live tool calls, and live costs are not confirmed by an offline build/test result.
 - The current agent provides SSE progress events but waits for non-streaming Groq completions before emitting generated text.

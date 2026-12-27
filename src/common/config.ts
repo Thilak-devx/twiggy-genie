@@ -42,7 +42,36 @@ export function validateProductionEnvironment(env: NodeJS.ProcessEnv = process.e
   }
 
   const provider = (env.AI_PROVIDER || 'groq').trim().toLowerCase();
+  if (provider === 'mock') return;
   if (provider !== 'groq') {
-    throw new Error('This application build supports AI_PROVIDER=groq only.');
+    throw new Error('AI_PROVIDER must be groq for live AI or mock for deterministic local demo responses.');
+  }
+
+  if (!env.AI_API_KEY?.trim()) {
+    throw new Error('Live AI requires AI_API_KEY. Set it in the deployment secret manager; its value is never logged.');
+  }
+
+  const mcpServerUrl = env.MCP_SERVER_URL?.trim();
+  if (!mcpServerUrl) {
+    throw new Error('Live AI requires MCP_SERVER_URL. Set it to a reachable HTTP(S) URL ending in /mcp.');
+  }
+  try {
+    const parsedMcpUrl = new URL(mcpServerUrl);
+    if (
+      !['http:', 'https:'].includes(parsedMcpUrl.protocol) ||
+      parsedMcpUrl.pathname !== '/mcp' ||
+      parsedMcpUrl.search ||
+      parsedMcpUrl.hash ||
+      parsedMcpUrl.username ||
+      parsedMcpUrl.password
+    ) {
+      throw new Error();
+    }
+  } catch {
+    throw new Error('MCP_SERVER_URL must be a valid HTTP(S) URL to the application /mcp endpoint, without credentials or query parameters.');
+  }
+
+  if (env.AI_MODEL !== undefined && !env.AI_MODEL.trim()) {
+    throw new Error('AI_MODEL must be non-empty when configured.');
   }
 }

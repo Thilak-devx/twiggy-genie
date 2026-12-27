@@ -753,8 +753,8 @@ describe('Commerce API Contract Tests (M2)', () => {
   });
 
   describe('Order Lifecycle Simulator', () => {
-    afterAll(() => {
-      stopLifecycleSimulator();
+    afterAll(async () => {
+      await stopLifecycleSimulator();
     });
 
     it('should advance order through lifecycle stages', async () => {

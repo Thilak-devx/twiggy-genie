@@ -408,7 +408,7 @@ export async function trackOrder(userId: string, orderId: string) {
  * Cancel order (only in PLACED or ACCEPTED state)
  */
 export async function cancelOrder(userId: string, orderId: string) {
-  const order = await prisma.order.findUnique({
+  let order = await prisma.order.findUnique({
     where: { id: orderId },
   });
 
@@ -420,17 +420,23 @@ export async function cancelOrder(userId: string, orderId: string) {
     throw Errors.forbidden('Access denied to this order');
   }
 
-  if (!['PLACED', 'ACCEPTED'].includes(order.status)) {
-    throw Errors.invalidState(`Cannot cancel order in ${order.status} state`);
+  // Compare-and-set the observed status so cancellation cannot overwrite a
+  // later simulator transition, and the simulator cannot resurrect a cancel.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (!['PLACED', 'ACCEPTED'].includes(order.status)) {
+      throw Errors.invalidState(`Cannot cancel order in ${order.status} state`);
+    }
+
+    const result = await prisma.order.updateMany({
+      where: { id: orderId, userId, status: order.status },
+      data: { status: 'CANCELLED' },
+    });
+    if (result.count === 1) return { orderId, status: 'CANCELLED' };
+
+    order = await prisma.order.findUnique({ where: { id: orderId } });
+    if (!order) throw Errors.orderNotFound(orderId);
+    if (order.userId !== userId) throw Errors.forbidden('Access denied to this order');
   }
 
-  const updatedOrder = await prisma.order.update({
-    where: { id: orderId },
-    data: { status: 'CANCELLED' },
-  });
-
-  return {
-    orderId: updatedOrder.id,
-    status: updatedOrder.status,
-  };
+  throw Errors.invalidState('Order status changed while cancellation was being processed');
 }

@@ -29,13 +29,13 @@ The Fastify app is the authority for authentication, ownership, validation, tota
 
 The Vite client uses same-origin relative paths (`/api`, `/mcp`). In development Vite proxies both to port 3000. A deployment should serve the client and backend on one site or provide a reverse proxy with the exact browser origin set in `CORS_ORIGIN`. Registration and login return a short-lived access token and set a seven-day HTTP-only refresh cookie. Access tokens expire after one hour. In production the cookie is `Secure` and `SameSite=Lax`.
 
-`src/index.ts` loads `.env` before importing the app, starts Fastify, and closes it on `SIGINT` or `SIGTERM`. Closing the app stops the in-process lifecycle simulator. `/health` is a liveness response; `/ready` executes a database query and returns HTTP 503 when it cannot reach the configured database.
+`src/index.ts` loads `.env` before importing the app, starts Fastify, and closes it on `SIGINT` or `SIGTERM`. Closing the app stops the in-process lifecycle simulator and waits for an active cycle to finish. Cycles do not overlap. `/health` is process liveness; `/ready` reads required scalar fields from each application model so missing tables or columns return HTTP 503. It does not call the AI provider or expose database errors.
 
 ## Data and database
 
 Prisma schema and committed migration use SQLite. Relative `DATABASE_URL="file:./dev.db"` is resolved from `prisma/schema.prisma`, yielding `prisma/dev.db`. The schema contains users/profiles, restaurants/dishes, carts/items, confirmations, orders, conversations, and conversation turns. The checked-in seed data preserves restaurant IDs R001–R120 and dish IDs D0001–D3000.
 
-The current schema does not support PostgreSQL. Do not point it at a PostgreSQL URL or claim PostgreSQL production support. SQLite deployment requires durable storage and one application instance; the current lifecycle simulator is process-local. Converting providers requires schema and migration changes plus a separately reviewed data migration.
+The current schema does not support PostgreSQL. Do not point it at a PostgreSQL URL or claim PostgreSQL production support. SQLite deployment requires a persistent volume containing the database and exactly one application instance; the lifecycle simulator is process-local. Its status updates are conditional on the expected status to prevent cancellation races, but it is not a distributed scheduler. Converting providers requires schema and migration changes plus a separately reviewed data migration.
 
 The repository's existing `prisma/dev.db` has no Prisma migration history and differs from the committed baseline. It must not receive `migrate deploy` until it is backed up, reconciled, and baselined using the procedure in [`PRISMA_MIGRATION_VERIFICATION.md`](PRISMA_MIGRATION_VERIFICATION.md). That procedure was tested on disposable databases/copies only.
 
@@ -69,7 +69,7 @@ There is no approval tool, no model-provided total, and no model-provided high-v
 
 ## Agent and conversation persistence
 
-The agent requests Groq chat completions using `AI_MODEL` (default `openai/gpt-oss-120b`) and the eight MCP tool definitions. It connects to this application using `MCP_SERVER_URL` and forwards the authenticated user's token. A non-`groq` `AI_PROVIDER` is rejected because another provider is not implemented.
+The agent requests Groq chat completions using `AI_MODEL` (default `openai/gpt-oss-120b`) and the eight MCP tool definitions. It connects to this application using `MCP_SERVER_URL` and forwards the authenticated user's token. Production live mode validates a non-empty `AI_API_KEY` and an HTTP(S) `MCP_SERVER_URL` ending in `/mcp` at startup. Mock mode does not need live provider credentials; offline tests continue to use deterministic completions.
 
 The browser's `/api/agent/stream` route emits SSE events for thinking, tools, results, responses, and errors. The current Groq calls use non-streaming completion requests; the route streams progress and completed response events but does not display provider token deltas as they arrive. User turns and completed assistant/tool results are stored in the database. A disconnect aborts the active operation and skips persistence of an incomplete assistant turn.
 
@@ -79,8 +79,8 @@ Conversation access is scoped by authenticated user. Tool-call IDs are preserved
 
 - Production startup requires a non-placeholder JWT secret of at least 32 characters, a database URL, and one exact CORS origin.
 - Access and refresh tokens are signed with the same JWT secret. The refresh token is stateless, retained for seven days, and is not rotated or revocable server-side in the current implementation.
-- CORS is not rate limiting. No request rate limiter or account lockout is installed; deployment should place a suitable abuse-control layer in front of public endpoints before broad exposure.
+- Public login, registration, and refresh requests have process-local IP-based fixed-window limits in production. There is no per-account lockout. Set `TRUST_PROXY` only to the exact trusted proxy IP/CIDR entries when the app is behind a reverse proxy that overwrites forwarded-address headers; otherwise all clients may share the proxy's observed IP. The limiter is in-memory and resets on restart, so it is basic demo protection, not a distributed abuse-control service.
 - The dataset provides structured allergen tags, but those tags may be incomplete and there are no ingredient or cross-contamination records. Empty tags are not proof of medical safety.
 - The application uses one SQLite database and an in-process order lifecycle simulator. Horizontal scaling and ephemeral filesystems are not supported by this configuration.
-- A health response proves process liveness; readiness checks only database connectivity and does not validate Groq credentials or provider model availability.
+- A health response proves process liveness; readiness checks the required database schema but does not validate Groq credentials or provider model availability.
 - Offline evaluation uses deterministic model fixtures. It does not measure live model quality, provider latency, or provider cost.

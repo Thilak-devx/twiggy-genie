@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Twiggy Genie is a conversational food ordering demo for the AccioJob India AI Open 2026. A React/Vite client, Fastify commerce API, authenticated Model Context Protocol (MCP) server, and Groq-backed agent share the same user-scoped backend services.
+Twiggy Genie is a simulated commerce demo for the AccioJob India AI Open 2026. It demonstrates restaurant discovery, cart management, order approvals, and simulated order tracking. It does not connect to restaurants, accept payment, dispatch couriers, or fulfill real food orders. A React/Vite client, Fastify API, authenticated Model Context Protocol (MCP) server, and optional Groq-backed agent share the same user-scoped backend services.
 
 ## Features
 
@@ -11,7 +11,7 @@ Twiggy Genie is a conversational food ordering demo for the AccioJob India AI Op
 - Server-calculated order preview and totals, time-limited confirmation, explicit human approval, and a separate second approval above ₹2,000.
 - Order tracking and cancellation through existing commerce capabilities.
 - Eight MCP tools over Streamable HTTP at `/mcp`, authenticated with a user's bearer token.
-- A 46-scenario evaluation corpus with actual HTTP routes and official MCP client operations in a disposable database.
+- A 47-scenario evaluation corpus with actual HTTP routes and official MCP client operations in a disposable database.
 
 The backend is the authority for ownership, cart contents, prices, safety restrictions, approval state, expiry, and order placement. The model cannot approve an order. Restaurant and dish descriptions are treated as untrusted display text.
 
@@ -19,7 +19,7 @@ The backend is the authority for ownership, cart contents, prices, safety restri
 
 - Node.js 20 or newer and npm.
 - SQLite for the current Prisma schema and migrations.
-- A Groq API key for live agent responses. HTTP, commerce, MCP, tests, and offline evaluation do not require live model calls.
+- A Groq API key for live agent responses. HTTP, commerce, MCP, tests, and offline evaluation do not require live model calls. Deterministic mock-provider mode is available for local/demo workflows.
 
 ## Local setup
 
@@ -28,7 +28,7 @@ npm ci
 Copy-Item .env.example .env
 ```
 
-Edit `.env`: replace the development JWT placeholder with a randomly generated secret and add an `AI_API_KEY` only if you intend to use live AI. Keep `.env` local; it is ignored by Git. `DATABASE_URL="file:./dev.db"` resolves to `prisma/dev.db` from `prisma/schema.prisma`.
+Edit `.env`: replace the development JWT placeholder with a randomly generated secret and add an `AI_API_KEY` only if you intend to use live AI. Keep `.env` local; it is ignored by Git. Live production mode also requires an explicit reachable `MCP_SERVER_URL` ending in `/mcp`; do not put live secrets in frontend variables. `DATABASE_URL="file:./dev.db"` resolves to `prisma/dev.db` from `prisma/schema.prisma`.
 
 Initialize a new local database and load the checked-in dataset:
 
@@ -116,7 +116,7 @@ The offline evaluation runs actual backend routes and official MCP clients again
 - [`docs/PHASE5_SECURITY_AUDIT.md`](docs/PHASE5_SECURITY_AUDIT.md): adversarial coverage and known data limitations.
 - [`docs/PRISMA_MIGRATION_VERIFICATION.md`](docs/PRISMA_MIGRATION_VERIFICATION.md): migration engine findings and safe baseline procedure for the existing local database.
 
-The Prisma provider is currently SQLite. PostgreSQL is not supported by this schema/migration set, and a persistent disk plus a single application instance is required for a SQLite deployment. No deployment or production database migration is performed by this repository's setup commands.
+The Prisma provider is currently SQLite. PostgreSQL is not supported by this schema/migration set. A deployment needs a persistent volume mounted at the SQLite database path and exactly one application instance; ephemeral storage loses data on restart, and multiple instances are unsafe with the process-local order lifecycle simulator. The app is a hackathon demo and must not be presented as a real food-ordering or fulfillment service. No deployment or production database migration is performed by this repository's setup commands. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for demo configuration and migration precautions.
 
 ## Project layout
 

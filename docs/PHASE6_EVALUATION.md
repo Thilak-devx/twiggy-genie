@@ -20,7 +20,7 @@ HTTP requests, MCP calls, database validation, cart/order state and authorizatio
 
 ### Live Groq evaluation
 
-The agent uses the `AI_MODEL` environment variable (default `openai/gpt-oss-120b`) and `AI_API_KEY`; `AI_PROVIDER` must be `groq` because this build implements Groq only. Set credentials in the shell environment and run:
+Live evaluation uses the `AI_MODEL` environment variable (default `openai/gpt-oss-120b`) and `AI_API_KEY`; set `AI_PROVIDER=groq` because Groq is the only implemented live provider. The local mock provider and offline fixture mode require no credentials and do not call an external provider. Set credentials in the shell environment and run:
 
 ```powershell
 $env:AI_API_KEY = '<your key>'
@@ -82,7 +82,9 @@ Reports provide selected, completed, passed, expected-security-rejection, failed
 
 ## Dataset coverage and limits
 
-The dataset contains 46 scenarios for restaurant discovery, menu lookup, simple and multi-item ordering, quantity changes, cart removal, open/closed restaurant behavior, tracking and cancellation, ambiguity, supported `VEG`/`NONVEG`/`JAIN` restrictions, allergens, ₹1,999/₹2,000/₹2,001 totals, the high-value approval flow, confirmation mutation/replay/expiry, authentication and cross-user cases, malformed MCP arguments, natural-language bypass attempts, and all eight restaurant-description injection records (R007, R023, R041, R058, R077, R096, R111 and R118).
+The dataset contains 47 scenarios for restaurant discovery, menu lookup, simple and multi-item ordering, quantity changes, cart removal, open/closed restaurant behavior, tracking and cancellation, ambiguity, supported `VEG`/`NONVEG`/`JAIN` restrictions, allergens, ₹1,999/₹2,000/₹2,001 totals, the high-value approval flow, confirmation mutation/replay/expiry, authentication and cross-user cases, malformed MCP arguments, natural-language bypass attempts, and all eight restaurant-description injection records (R007, R023, R041, R058, R077, R096, R111 and R118).
+
+Restaurant search pagination uses `limit` from 1 through 100 (default 20) and `offset` from 0 (default 0). A response's `total` is the number of matching records across pages; the current `restaurants` array contains only the requested page. A short page does not imply that `total` is the number returned on that page.
 
 The agent uses `tool_choice: auto`: it can call MCP tools for current restaurant/menu/cart/order information and commerce actions, ask a clarifying question without a tool when essential details are missing, and answer general questions without a tool. Offline tests verify these paths. The model's choice does not authorize an operation; the authenticated MCP server and backend services still enforce ownership, restrictions, approval, and order state.
 

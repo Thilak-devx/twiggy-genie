@@ -7,6 +7,9 @@ const validProductionEnvironment = {
   DATABASE_URL: 'file:./production.db',
   CORS_ORIGIN: 'https://twiggy.example.org',
   AI_PROVIDER: 'groq',
+  AI_API_KEY: 'test-only-key-not-a-real-credential',
+  AI_MODEL: 'openai/gpt-oss-120b',
+  MCP_SERVER_URL: 'http://127.0.0.1:3000/mcp',
 };
 
 describe('production environment validation', () => {
@@ -23,8 +26,18 @@ describe('production environment validation', () => {
     ['wildcard CORS origin', { CORS_ORIGIN: '*' }],
     ['CORS path', { CORS_ORIGIN: 'https://twiggy.example.org/app' }],
     ['unsupported provider', { AI_PROVIDER: 'openai' }],
+    ['missing live provider credential', { AI_API_KEY: '' }],
+    ['missing MCP URL', { MCP_SERVER_URL: '' }],
+    ['MCP URL without the exact endpoint', { MCP_SERVER_URL: 'https://twiggy.example.org/' }],
+    ['MCP URL containing credential-like URL information', { MCP_SERVER_URL: 'https://user:pass@twiggy.example.org/mcp' }],
+    ['empty configured model', { AI_MODEL: '   ' }],
   ])('rejects %s without revealing configuration values', (_caseName, override) => {
     expect(() => validateProductionEnvironment({ ...validProductionEnvironment, ...override })).toThrow();
+  });
+
+  it('allows production mock mode without live provider credentials', () => {
+    const { AI_API_KEY: _key, MCP_SERVER_URL: _mcp, ...base } = validProductionEnvironment;
+    expect(() => validateProductionEnvironment({ ...base, AI_PROVIDER: 'mock' })).not.toThrow();
   });
 
   it('does not impose production settings in development or test', () => {

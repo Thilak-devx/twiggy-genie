@@ -7,6 +7,7 @@
 
 import prisma from '../common/prisma';
 import { Errors } from '../common/errors';
+import type { PrismaClient } from '@prisma/client';
 
 // Configuration from environment
 const LIFECYCLE_INTERVAL_MS = parseInt(process.env.LIFECYCLE_INTERVAL_MS || '30000', 10);
@@ -24,12 +25,14 @@ interface LifecycleConfig {
   stages: OrderStatus[];
 }
 
-class LifecycleSimulator {
+export class LifecycleSimulator {
   private intervalId: NodeJS.Timeout | null = null;
   private config: LifecycleConfig;
   private isRunning = false;
+  private inFlightCycle: Promise<void> | null = null;
+  private stopping: Promise<void> | null = null;
 
-  constructor(config?: Partial<LifecycleConfig>) {
+  constructor(config?: Partial<LifecycleConfig>, private readonly db: PrismaClient = prisma) {
     const stages = config?.stages ?? LIFECYCLE_STAGES;
     this.config = {
       intervalMs: config?.intervalMs ?? LIFECYCLE_INTERVAL_MS,
@@ -41,6 +44,10 @@ class LifecycleSimulator {
    * Start the lifecycle simulator
    */
   start(): void {
+    if (this.stopping) {
+      console.log('[Lifecycle] Simulator is still stopping');
+      return;
+    }
     if (this.isRunning) {
       console.log('[Lifecycle] Simulator already running');
       return;
@@ -51,30 +58,48 @@ class LifecycleSimulator {
     console.log(`[Lifecycle] Stages: ${this.config.stages.join(' → ')}`);
 
     // Run immediately on start, then at interval
-    this.runCycle();
-    this.intervalId = setInterval(() => this.runCycle(), this.config.intervalMs);
+    void this.runCycle();
+    this.intervalId = setInterval(() => { void this.runCycle(); }, this.config.intervalMs);
   }
 
   /**
    * Stop the lifecycle simulator
    */
-  stop(): void {
+  stop(): Promise<void> {
+    if (this.stopping) return this.stopping;
     if (this.intervalId) {
       clearInterval(this.intervalId);
       this.intervalId = null;
     }
     this.isRunning = false;
-    console.log('[Lifecycle] Simulator stopped');
+    const inFlight = this.inFlightCycle;
+    this.stopping = (async () => {
+      if (inFlight) await inFlight;
+      console.log('[Lifecycle] Simulator stopped');
+    })().finally(() => {
+      this.stopping = null;
+    });
+    return this.stopping;
   }
 
   /**
    * Run a single lifecycle advancement cycle
    */
-  private async runCycle(): Promise<void> {
-    if (!this.isRunning) return;
+  private runCycle(): Promise<void> {
+    if (!this.isRunning) return Promise.resolve();
+    if (this.inFlightCycle) return this.inFlightCycle;
+
+    const cycle = this.runCycleInternal().finally(() => {
+      if (this.inFlightCycle === cycle) this.inFlightCycle = null;
+    });
+    this.inFlightCycle = cycle;
+    return cycle;
+  }
+
+  private async runCycleInternal(): Promise<void> {
 
     try {
-      const orders = await prisma.order.findMany({
+      const orders = await this.db.order.findMany({
         where: {
           status: {
             in: ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY'],
@@ -99,18 +124,20 @@ class LifecycleSimulator {
    * Advance a single order to its next lifecycle stage if enough time has passed
    */
   private async advanceOrderIfNeeded(orderId: string, currentStatus: string): Promise<void> {
+    // Cancelled and delivered orders are terminal: the simulator must never
+    // resurrect a cancelled order or advance past a final state.
+    if (currentStatus === 'CANCELLED' || currentStatus === 'DELIVERED') return;
+
     // Handle PLACED -> ACCEPTED transition
     if (currentStatus === 'PLACED') {
       try {
-        await prisma.order.update({
-          where: { id: orderId },
+        const result = await this.db.order.updateMany({
+          where: { id: orderId, status: 'PLACED' },
           data: { status: 'ACCEPTED' },
         });
-        console.log(`[Lifecycle] Order ${orderId}: ${currentStatus} → ACCEPTED`);
+        if (result.count === 1) console.log(`[Lifecycle] Order ${orderId}: ${currentStatus} → ACCEPTED`);
       } catch (error) {
-        if (!(error instanceof Error && error.message.includes('Record to update not found'))) {
-          console.error(`[Lifecycle] Failed to advance order ${orderId}:`, error);
-        }
+        console.error(`[Lifecycle] Failed to advance order ${orderId}:`, error);
       }
       return;
     }
@@ -126,16 +153,13 @@ class LifecycleSimulator {
     const nextStatus = this.config.stages[nextStageIndex];
 
     try {
-      await prisma.order.update({
-        where: { id: orderId },
+      const result = await this.db.order.updateMany({
+        where: { id: orderId, status: currentStatus },
         data: { status: nextStatus },
       });
-      console.log(`[Lifecycle] Order ${orderId}: ${currentStatus} → ${nextStatus}`);
+      if (result.count === 1) console.log(`[Lifecycle] Order ${orderId}: ${currentStatus} → ${nextStatus}`);
     } catch (error) {
-      // Ignore race conditions where order was already updated/deleted
-      if (!(error instanceof Error && error.message.includes('Record to update not found'))) {
-        console.error(`[Lifecycle] Failed to advance order ${orderId}:`, error);
-      }
+      console.error(`[Lifecycle] Failed to advance order ${orderId}:`, error);
     }
   }
 
@@ -143,7 +167,7 @@ class LifecycleSimulator {
    * Manually advance a specific order (for testing)
    */
   async advanceOrderManually(orderId: string): Promise<string> {
-    const order = await prisma.order.findUnique({
+    const order = await this.db.order.findUnique({
       where: { id: orderId },
       select: { status: true },
     });
@@ -156,10 +180,11 @@ class LifecycleSimulator {
     
     // Handle PLACED -> ACCEPTED
     if (currentStatus === 'PLACED') {
-      await prisma.order.update({
-        where: { id: orderId },
+      const result = await this.db.order.updateMany({
+        where: { id: orderId, status: currentStatus },
         data: { status: 'ACCEPTED' },
       });
+      if (result.count !== 1) return this.throwIfStateChanged(orderId, currentStatus);
       console.log(`[Lifecycle] Manual advance: Order ${orderId}: PLACED → ACCEPTED`);
       return 'ACCEPTED';
     }
@@ -177,13 +202,23 @@ class LifecycleSimulator {
 
     const nextStatus = this.config.stages[nextStageIndex];
 
-    await prisma.order.update({
-      where: { id: orderId },
+    const result = await this.db.order.updateMany({
+      where: { id: orderId, status: currentStatus },
       data: { status: nextStatus },
     });
+    if (result.count !== 1) return this.throwIfStateChanged(orderId, currentStatus);
 
     console.log(`[Lifecycle] Manual advance: Order ${orderId}: ${currentStatus} → ${nextStatus}`);
     return nextStatus;
+  }
+
+  private async throwIfStateChanged(orderId: string, expectedStatus: string): Promise<never> {
+    const latest = await this.db.order.findUnique({ where: { id: orderId }, select: { status: true } });
+    if (!latest) throw new Error(`Order ${orderId} not found`);
+    if (latest.status === 'CANCELLED' || latest.status === 'DELIVERED') {
+      throw new Error(`Order ${orderId} is in terminal state: ${latest.status}`);
+    }
+    throw new Error(`Order ${orderId} status changed from ${expectedStatus} to ${latest.status} while advancing`);
   }
 
   /**
@@ -222,9 +257,11 @@ export function startLifecycleSimulator(config?: Partial<LifecycleConfig>): Life
 /**
  * Stop the lifecycle simulator (convenience function)
  */
-export function stopLifecycleSimulator(): void {
+export async function stopLifecycleSimulator(): Promise<void> {
   if (simulatorInstance) {
-    simulatorInstance.stop();
+    const stoppingInstance = simulatorInstance;
+    await stoppingInstance.stop();
+    if (simulatorInstance !== stoppingInstance) return;
     simulatorInstance = null;
   }
 }

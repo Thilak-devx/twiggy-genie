@@ -14,12 +14,18 @@ import cors from '@fastify/cors';
 import { startLifecycleSimulator, stopLifecycleSimulator } from './simulator/lifecycle';
 import { registerMcpRoutes } from './mcp/server';
 import { agentRoutes } from './agent/routes';
-import prisma from './common/prisma';
 import { getJwtSecretText, validateProductionEnvironment } from './common/config';
+import { assertDatabaseSchemaReady } from './common/readiness';
+import { registerPublicAuthRateLimit } from './common/rateLimit';
 
 export async function buildApp() {
   validateProductionEnvironment();
+  const trustedProxies = process.env.TRUST_PROXY
+    ?.split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
   const app = Fastify({
+    trustProxy: trustedProxies?.length ? trustedProxies : false,
     logger: {
       level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
     },
@@ -35,6 +41,8 @@ export async function buildApp() {
     origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
     credentials: true,
   });
+
+  await registerPublicAuthRateLimit(app);
 
   // Global error handler
   app.setErrorHandler((error: Error, request, reply) => {
@@ -85,7 +93,7 @@ export async function buildApp() {
   app.get('/health', async () => ({ status: 'ok', timestamp: new Date().toISOString() }));
   app.get('/ready', async (_request, reply) => {
     try {
-      await prisma.$queryRaw`SELECT 1`;
+      await assertDatabaseSchemaReady();
       return { status: 'ready' };
     } catch {
       return reply.code(503).send({ status: 'not_ready' });
@@ -112,7 +120,7 @@ export async function buildApp() {
 
   // Stop the in-process simulator when this Fastify instance is closed.
   app.addHook('onClose', async () => {
-    stopLifecycleSimulator();
+    await stopLifecycleSimulator();
   });
 
   return app;
