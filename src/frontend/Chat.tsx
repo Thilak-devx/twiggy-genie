@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { useApp } from './store';
-import { getCurrentCart, streamAgent } from './api';
+import { createConversation, getCurrentCart, streamAgent } from './api';
+import { getOrCreateConversationId } from './conversationSession';
 import { ChatMessage } from './ChatMessage';
 
 export function Chat() {
@@ -39,7 +40,13 @@ export function Chat() {
     abortControllerRef.current = new AbortController();
 
     try {
-      for await (const event of streamAgent(userMessage, conversation.currentConversationId, abortControllerRef.current.signal)) {
+      const conversationId = await getOrCreateConversationId(
+        conversation.currentConversationId,
+        userMessage,
+        createConversation,
+      );
+      setCurrentConversation(conversationId);
+      for await (const event of streamAgent(userMessage, conversationId, abortControllerRef.current.signal)) {
         switch (event.type) {
           case 'tool_call': {
             addTurn({

@@ -126,11 +126,12 @@ describe('Agent history and stream persistence', () => {
     });
   });
 
-  it('keeps restaurant context across HTTP turns and does not rediscover for a city-only follow-up', async () => {
+  it('persists a pending menu clarification and resolves it on the next authenticated HTTP request', async () => {
     const user = await createTestUserWithProfile({ email: `continuity-${Date.now()}@test.com`, diet: 'VEG' });
     const token = await getValidAccessToken(user.id, user.email);
     const modelRequests: any[] = [];
     const toolCalls: any[] = [];
+    const requestHistories: AgentPreviousTurn[][] = [];
     const restaurants = [
       { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru', cuisine: 'Street Food', rating: 4.9 },
       { id: 'R002', name: 'Tadka Kitchen', city: 'Bengaluru', cuisine: 'South Indian', rating: 4.8 },
@@ -156,13 +157,24 @@ describe('Agent history and stream persistence', () => {
       }
       return { choices: [{ message: { content: 'The Chaat Hub 1 menu is already shown for Bengaluru.', tool_calls: null } }] };
     }) } } } as any;
+    let requestCount = 0;
     const processMessage: typeof processAgentMessage = (
       userId, userToken, message, conversationId, previousTurns, dependencies,
-    ) => processAgentMessage(userId, userToken, message, conversationId, previousTurns, {
-      client,
-      groq,
-      signal: dependencies?.signal,
-    });
+    ) => {
+      requestHistories.push(previousTurns);
+      requestCount += 1;
+      if (requestCount === 2) {
+        async function* clarification() {
+          yield { type: 'response', content: 'Which city is Chaat Hub 1 in?' } as AgentEvent;
+        }
+        return Promise.resolve(clarification());
+      }
+      return processAgentMessage(userId, userToken, message, conversationId, previousTurns, {
+        client,
+        groq,
+        signal: dependencies?.signal,
+      });
+    };
 
     const app = Fastify();
     await app.register(agentRoutes, { prefix: '/api/agent', processMessage });
@@ -190,27 +202,27 @@ describe('Agent history and stream persistence', () => {
       });
 
       expect(first.statusCode).toBe(200);
+      expect(first.body).toContain('"toolName":"search_restaurants"');
       expect(second.statusCode).toBe(200);
-      expect(second.body).toContain('Crispy Aloo Chaat — ₹180');
-      expect(second.body).toContain('allergens: gluten');
+      expect(second.body).toContain('Which city is Chaat Hub 1 in?');
       expect(third.statusCode).toBe(200);
+      expect(third.body).toContain('"toolName":"get_menu"');
+      expect(third.body).toContain('"restaurant_id":"R001"');
+      expect(third.body).toContain('Here is the menu for Chaat Hub 1:');
+      expect(third.body).toContain('Crispy Aloo Chaat — ₹180');
+      expect(third.body).toContain('allergens: gluten');
       expect(toolCalls.map((call) => call.name)).toEqual(['search_restaurants', 'get_menu']);
       expect(toolCalls[1].arguments).toEqual({ restaurant_id: 'R001' });
-      expect(modelRequests).toHaveLength(2);
-
-      const finalModelMessages = modelRequests[1].messages;
-      expect(finalModelMessages.filter((message: any) => message.role === 'user' && message.content === 'In Bangalore.')).toHaveLength(1);
-      const assistantToolMessages = finalModelMessages.filter((message: any) => message.role === 'assistant' && message.tool_calls);
-      expect(assistantToolMessages.flatMap((message: any) => message.tool_calls.map((call: any) => call.function.name)))
-        .toEqual(['search_restaurants', 'get_menu']);
-      expect(finalModelMessages.filter((message: any) => message.role === 'tool').map((message: any) => message.tool_call_id))
-        .toEqual(assistantToolMessages.flatMap((message: any) => message.tool_calls.map((call: any) => call.id)));
+      expect(modelRequests).toHaveLength(1);
+      expect(requestHistories[2].map((turn) => turn.role)).toEqual(['user', 'assistant', 'tool', 'assistant', 'user', 'assistant']);
+      expect(requestHistories[2][2].toolCalls).toContain('Chaat Hub 1');
+      expect(requestHistories[2][5].content).toBe('Which city is Chaat Hub 1 in?');
 
       const savedTurns = await testPrisma.conversationTurn.findMany({
         where: { conversationId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
       expect(savedTurns.map((turn) => turn.role)).toEqual([
-        'user', 'assistant', 'tool', 'assistant', 'user', 'assistant', 'tool', 'assistant', 'user', 'assistant',
+        'user', 'assistant', 'tool', 'assistant', 'user', 'assistant', 'user', 'assistant', 'tool', 'assistant',
       ]);
       expect(new Set(savedTurns.map((turn) => turn.createdAt.getTime())).size).toBe(savedTurns.length);
 
