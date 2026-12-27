@@ -276,6 +276,29 @@ describe('MCP Server - search_restaurants', () => {
     expect(data.offset).toBe(0);
   });
 
+  it('normalizes Bangalore, casing, and whitespace consistently through MCP', async () => {
+    const canonical = JSON.parse((await userClient.callTool({
+      name: 'search_restaurants',
+      arguments: { city: 'Bengaluru', limit: 100 },
+    })).content[0].text);
+
+    for (const city of ['Bangalore', 'bengaluru', '  Bengaluru  ']) {
+      const result = JSON.parse((await userClient.callTool({
+        name: 'search_restaurants',
+        arguments: { city, limit: 100 },
+      })).content[0].text);
+      expect(result).toEqual(canonical);
+    }
+  });
+
+  it('does not map Mysore to a different city through MCP', async () => {
+    const result = JSON.parse((await userClient.callTool({
+      name: 'search_restaurants',
+      arguments: { city: 'Mysore', limit: 100 },
+    })).content[0].text);
+    expect(result).toMatchObject({ restaurants: [], total: 0 });
+  });
+
   it('should filter by cuisine', async () => {
     const result = await userClient.callTool({
       name: 'search_restaurants',

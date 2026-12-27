@@ -31,10 +31,33 @@ export interface DishSummary {
   rating: number;
 }
 
+const CANONICAL_SEARCH_CITIES = [
+  'Bengaluru',
+  'Chennai',
+  'Delhi',
+  'Hyderabad',
+  'Mumbai',
+  'Pune',
+] as const;
+
+const CITY_ALIASES = new Map<string, string>([
+  ['bangalore', 'Bengaluru'],
+]);
+
+function normalizeCitySearchValue(city: string): string {
+  const trimmed = city.trim();
+  const key = trimmed.toLocaleLowerCase('en-IN');
+  const alias = CITY_ALIASES.get(key);
+  if (alias) return alias;
+
+  return CANONICAL_SEARCH_CITIES.find((canonical) => canonical.toLocaleLowerCase('en-IN') === key)
+    ?? trimmed;
+}
+
 /**
  * Search restaurants with filters
- * Note: SQLite doesn't support `mode: 'insensitive'`, so we use exact matching
- * The dataset uses consistent casing (e.g., "Bengaluru", "South Indian")
+ * City input is trimmed and normalized to the dataset's canonical city names
+ * before querying, keeping behavior consistent across SQLite and PostgreSQL.
  */
 export async function searchRestaurants(filters: { city?: string; cuisine?: string; priceBand?: number; isOpen?: boolean; limit?: number; offset?: number }): Promise<{ restaurants: any[]; total: number; limit: number; offset: number }> {
   const { city, cuisine, priceBand, isOpen, limit = 20, offset = 0 } = filters;
@@ -42,8 +65,9 @@ export async function searchRestaurants(filters: { city?: string; cuisine?: stri
 
   const where: any = {};
 
-  if (city) {
-    where.city = city; // Exact match - dataset uses consistent casing
+  const normalizedCity = city?.trim();
+  if (normalizedCity) {
+    where.city = normalizeCitySearchValue(normalizedCity);
   }
   if (cuisine) {
     where.cuisine = cuisine; // Exact match - dataset uses consistent casing

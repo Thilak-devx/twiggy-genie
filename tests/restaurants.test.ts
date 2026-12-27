@@ -68,6 +68,56 @@ describe('Restaurant Service', () => {
       expect(result.restaurants.every(r => r.city === 'Bengaluru')).toBe(true);
     });
 
+    it('returns the same Bengaluru restaurants for the Bangalore alias', async () => {
+      const canonical = await searchRestaurants({ city: 'Bengaluru' });
+      const alias = await searchRestaurants({ city: 'Bangalore' });
+      expect(alias).toEqual(canonical);
+    });
+
+    it('matches canonical city names case-insensitively', async () => {
+      const canonical = await searchRestaurants({ city: 'Bengaluru' });
+      const lowercase = await searchRestaurants({ city: 'bengaluru' });
+      expect(lowercase).toEqual(canonical);
+    });
+
+    it('trims whitespace around city names', async () => {
+      const canonical = await searchRestaurants({ city: 'Bengaluru' });
+      const padded = await searchRestaurants({ city: '  Bengaluru  ' });
+      expect(padded).toEqual(canonical);
+    });
+
+    it('does not map Mysore or unknown city names to another city', async () => {
+      const mysore = await searchRestaurants({ city: 'Mysore' });
+      const mysuru = await searchRestaurants({ city: 'Mysuru' });
+      const unknown = await searchRestaurants({ city: 'Not A Dataset City' });
+
+      expect(mysore).toMatchObject({ restaurants: [], total: 0 });
+      expect(mysuru).toMatchObject({ restaurants: [], total: 0 });
+      expect(unknown).toMatchObject({ restaurants: [], total: 0 });
+    });
+
+    it('preserves open-state filtering after city normalization', async () => {
+      await testPrisma.restaurant.create({
+        data: {
+          id: 'R903',
+          name: 'Closed Bengaluru Cafe',
+          city: 'Bengaluru',
+          cuisine: 'Cafe',
+          description: 'Closed test restaurant',
+          lat: 12.97,
+          lng: 77.59,
+          rating: 3.9,
+          openHours: '10:00-23:00',
+          isOpen: false,
+          priceBand: 1,
+        },
+      });
+
+      const result = await searchRestaurants({ city: ' Bangalore ', isOpen: false });
+      expect(result.total).toBe(1);
+      expect(result.restaurants.map((restaurant) => restaurant.id)).toEqual(['R903']);
+    });
+
     it('should filter by cuisine', async () => {
       const result = await searchRestaurants({ cuisine: 'South Indian' });
       expect(result.restaurants).toHaveLength(1);
