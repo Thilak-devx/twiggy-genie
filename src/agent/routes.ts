@@ -120,8 +120,14 @@ export async function agentRoutes(app: FastifyInstance, options: AgentRouteOptio
       data: { conversationId: convId, role: 'user', content: message, toolCalls: JSON.stringify([]) },
     });
 
+    const fastifyHeaders: import('node:http').OutgoingHttpHeaders = {};
+    for (const [name, value] of Object.entries(reply.getHeaders())) {
+      if (value !== undefined) fastifyHeaders[name] = value;
+    }
+
     reply.hijack();
     reply.raw.writeHead(200, {
+      ...fastifyHeaders,
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache',
       Connection: 'keep-alive',

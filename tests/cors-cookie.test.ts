@@ -2,6 +2,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { agentRoutes } from '../src/agent/routes';
+import { processAgentMessage } from '../src/agent/service';
 import { authRoutes } from '../src/auth/routes';
 import { getJwtSecretText } from '../src/common/config';
 import { setPrismaClient } from '../src/common/prisma';
@@ -118,6 +120,61 @@ describe('separate-origin CORS and refresh cookies', () => {
     expect(refresh.statusCode).toBe(200);
     expect(refresh.json().accessToken).toBeTruthy();
     expect(refresh.headers['access-control-allow-credentials']).toBe('true');
+  });
+
+  it('preserves exact-origin CORS headers on authenticated agent SSE responses', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('COOKIE_SAME_SITE', 'none');
+    vi.stubEnv('JWT_SECRET', 'test-only-production-cookie-signing-secret-32-characters');
+    vi.stubEnv('CORS_ORIGIN', productionOrigin);
+
+    const processMessage: typeof processAgentMessage = async () => (async function* () {
+      yield { type: 'response', content: 'Ready to help.' };
+    })();
+    const app = Fastify();
+    await app.register(cookie, { secret: getJwtSecretText() });
+    await app.register(cors, { origin: process.env.CORS_ORIGIN, credentials: true });
+    await app.register(authRoutes, { prefix: '/api' });
+    await app.register(agentRoutes, { prefix: '/api/agent', processMessage });
+    apps.push(app);
+
+    const preflight = await app.inject({
+      method: 'OPTIONS',
+      url: '/api/agent/stream',
+      headers: {
+        origin: productionOrigin,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'authorization,content-type',
+      },
+    });
+    expect(preflight.headers['access-control-allow-origin']).toBe(productionOrigin);
+    expect(preflight.headers['access-control-allow-credentials']).toBe('true');
+
+    const registration = await app.inject({
+      method: 'POST',
+      url: '/api/auth/register',
+      headers: { origin: productionOrigin },
+      payload: { email: `sse-cors-${Date.now()}@example.test`, password: 'password123' },
+    });
+    expect(registration.statusCode).toBe(201);
+
+    const stream = await app.inject({
+      method: 'POST',
+      url: '/api/agent/stream',
+      headers: {
+        origin: productionOrigin,
+        authorization: `Bearer ${registration.json().accessToken}`,
+      },
+      payload: { message: 'Say hello.' },
+    });
+
+    expect(stream.statusCode).toBe(200);
+    expect(stream.headers['access-control-allow-origin']).toBe(productionOrigin);
+    expect(stream.headers['access-control-allow-credentials']).toBe('true');
+    expect(stream.headers['content-type']).toMatch(/^text\/event-stream(?:;|$)/);
+    expect(stream.headers['cache-control']).toBe('no-cache');
+    expect(stream.headers.connection).toBe('keep-alive');
+    expect(stream.body).toContain('Ready to help.');
   });
 
   it('keeps local refresh cookies Lax and non-Secure over the Vite proxy', async () => {
