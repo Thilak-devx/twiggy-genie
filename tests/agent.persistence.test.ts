@@ -126,6 +126,108 @@ describe('Agent history and stream persistence', () => {
     });
   });
 
+  it('keeps restaurant context across HTTP turns and does not rediscover for a city-only follow-up', async () => {
+    const user = await createTestUserWithProfile({ email: `continuity-${Date.now()}@test.com`, diet: 'VEG' });
+    const token = await getValidAccessToken(user.id, user.email);
+    const modelRequests: any[] = [];
+    const toolCalls: any[] = [];
+    const restaurants = [
+      { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru', cuisine: 'Street Food', rating: 4.9 },
+      { id: 'R002', name: 'Tadka Kitchen', city: 'Bengaluru', cuisine: 'South Indian', rating: 4.8 },
+    ];
+    const menu = {
+      restaurant: { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru' },
+      dishes: [{ id: 'D0001', name: 'Crispy Aloo Chaat', price: 180, veg_type: 'VEG', jain_friendly: true, allergens: ['GLUTEN'] }],
+    };
+    const client = { callTool: vi.fn(async (request: any) => {
+      toolCalls.push(request);
+      const output = request.name === 'search_restaurants'
+        ? { total: 18, limit: 100, offset: 0, restaurants }
+        : menu;
+      return { content: [{ type: 'text', text: JSON.stringify(output) }] };
+    }) } as any;
+    const groq = { chat: { completions: { create: vi.fn(async (request: any) => {
+      modelRequests.push(request);
+      if (modelRequests.length === 1) {
+        return { choices: [{ message: { content: null, tool_calls: [{
+          id: 'search-bangalore-1', type: 'function',
+          function: { name: 'search_restaurants', arguments: JSON.stringify({ city: 'Bangalore', is_open: true, limit: 100 }) },
+        }] } }] };
+      }
+      return { choices: [{ message: { content: 'The Chaat Hub 1 menu is already shown for Bengaluru.', tool_calls: null } }] };
+    }) } } } as any;
+    const processMessage: typeof processAgentMessage = (
+      userId, userToken, message, conversationId, previousTurns, dependencies,
+    ) => processAgentMessage(userId, userToken, message, conversationId, previousTurns, {
+      client,
+      groq,
+      signal: dependencies?.signal,
+    });
+
+    const app = Fastify();
+    await app.register(agentRoutes, { prefix: '/api/agent', processMessage });
+    const conversationResponse = await app.inject({
+      method: 'POST', url: '/api/agent/conversations',
+      headers: { Authorization: `Bearer ${token}` }, payload: { title: 'Restaurant menu continuity' },
+    });
+    const conversationId = conversationResponse.json().id as string;
+
+    try {
+      const first = await app.inject({
+        method: 'POST', url: '/api/agent/stream',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: { message: 'Find open restaurants in Bangalore.', conversationId },
+      });
+      const second = await app.inject({
+        method: 'POST', url: '/api/agent/stream',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: { message: 'Show me the menu of Chaat Hub 1.', conversationId },
+      });
+      const third = await app.inject({
+        method: 'POST', url: '/api/agent/stream',
+        headers: { Authorization: `Bearer ${token}` },
+        payload: { message: 'In Bangalore.', conversationId },
+      });
+
+      expect(first.statusCode).toBe(200);
+      expect(second.statusCode).toBe(200);
+      expect(second.body).toContain('Crispy Aloo Chaat — ₹180');
+      expect(second.body).toContain('allergens: gluten');
+      expect(third.statusCode).toBe(200);
+      expect(toolCalls.map((call) => call.name)).toEqual(['search_restaurants', 'get_menu']);
+      expect(toolCalls[1].arguments).toEqual({ restaurant_id: 'R001' });
+      expect(modelRequests).toHaveLength(2);
+
+      const finalModelMessages = modelRequests[1].messages;
+      expect(finalModelMessages.filter((message: any) => message.role === 'user' && message.content === 'In Bangalore.')).toHaveLength(1);
+      const assistantToolMessages = finalModelMessages.filter((message: any) => message.role === 'assistant' && message.tool_calls);
+      expect(assistantToolMessages.flatMap((message: any) => message.tool_calls.map((call: any) => call.function.name)))
+        .toEqual(['search_restaurants', 'get_menu']);
+      expect(finalModelMessages.filter((message: any) => message.role === 'tool').map((message: any) => message.tool_call_id))
+        .toEqual(assistantToolMessages.flatMap((message: any) => message.tool_calls.map((call: any) => call.id)));
+
+      const savedTurns = await testPrisma.conversationTurn.findMany({
+        where: { conversationId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      });
+      expect(savedTurns.map((turn) => turn.role)).toEqual([
+        'user', 'assistant', 'tool', 'assistant', 'user', 'assistant', 'tool', 'assistant', 'user', 'assistant',
+      ]);
+      expect(new Set(savedTurns.map((turn) => turn.createdAt.getTime())).size).toBe(savedTurns.length);
+
+      const other = await createTestUserWithProfile({ email: `continuity-other-${Date.now()}@test.com`, diet: 'VEG' });
+      const otherToken = await getValidAccessToken(other.id, other.email);
+      const crossUser = await app.inject({
+        method: 'POST', url: '/api/agent/stream',
+        headers: { Authorization: `Bearer ${otherToken}` },
+        payload: { message: 'Show me the menu of Chaat Hub 1.', conversationId },
+      });
+      expect(crossUser.statusCode).toBe(404);
+      expect(toolCalls).toHaveLength(2);
+    } finally {
+      await app.close();
+    }
+  });
+
   it('stops a disconnected stream and does not persist an incomplete assistant response', async () => {
     const user = await createTestUserWithProfile({ email: `disconnect-${Date.now()}@test.com`, diet: 'VEG' });
     const token = await getValidAccessToken(user.id, user.email);

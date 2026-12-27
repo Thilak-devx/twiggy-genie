@@ -1,4 +1,4 @@
-import { AgentEvent, processAgentMessage } from '../src/agent/service';
+import { AgentEvent, AgentPreviousTurn, processAgentMessage } from '../src/agent/service';
 
 type Completion = {
   choices: Array<{ message: { content: string | null; tool_calls?: any[] | null } }>;
@@ -21,7 +21,201 @@ async function collectEvents(generator: AsyncGenerator<AgentEvent, void, unknown
   return events;
 }
 
+function searchHistory(restaurants = [
+  { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru', cuisine: 'Street Food' },
+  { id: 'R002', name: 'Tadka Kitchen', city: 'Bengaluru', cuisine: 'South Indian' },
+]): AgentPreviousTurn[] {
+  return [
+    { role: 'user', content: 'Find open restaurants in Bangalore.' },
+    {
+      role: 'assistant', content: '',
+      toolCalls: JSON.stringify([{ id: 'search-call-1', name: 'search_restaurants', input: { city: 'Bangalore', is_open: true } }]),
+    },
+    {
+      role: 'tool', content: '',
+      toolCalls: JSON.stringify([{ id: 'search-call-1', name: 'search_restaurants', output: { total: 18, restaurants } }]),
+    },
+    { role: 'assistant', content: '18 open restaurants in Bengaluru match the search.' },
+  ];
+}
+
+const chaatMenu = {
+  restaurant: { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru' },
+  dishes: [{
+    id: 'D0001', name: 'Crispy Aloo Chaat', price: 180, veg_type: 'VEG', jain_friendly: true,
+    allergens: ['GLUTEN'], spice_level: 2, prep_minutes: 15,
+  }],
+};
+
 describe('agent tool selection allows clarification without weakening backend action paths', () => {
+  it('resolves a named restaurant from the preceding search and fetches its real menu without another model call', async () => {
+    const { groq, create } = mockGroq([]);
+    const client = { callTool: vi.fn(async () => ({ content: [{ type: 'text', text: JSON.stringify(chaatMenu) }] })) } as any;
+    const events = await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'Show me the menu of Chaat Hub 1', 'conversation-1', searchHistory(), { client, groq },
+    ));
+
+    expect(client.callTool).toHaveBeenCalledTimes(1);
+    expect(client.callTool).toHaveBeenCalledWith({ name: 'get_menu', arguments: { restaurant_id: 'R001' } }, undefined, { signal: undefined });
+    expect(events.filter((event) => event.type === 'tool_call').map((event) => event.toolName)).toEqual(['get_menu']);
+    expect(events.at(-1)?.content).toContain('Crispy Aloo Chaat — ₹180');
+    expect(events.at(-1)?.content).toContain('allergens: gluten');
+    expect(events.at(-1)?.content).toContain('Jain friendly');
+    expect(events.at(-1)?.content).toContain('spice level 2');
+    expect(events.at(-1)?.content).toContain('15 min prep');
+    expect(events.at(-1)?.content).not.toContain('description');
+    expect(client.callTool.mock.calls.some((call: any[]) => call[0].name === 'place_order')).toBe(false);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('uses a city-only answer for the pending menu clarification instead of restarting restaurant discovery', async () => {
+    const { groq, create } = mockGroq([]);
+    const client = { callTool: vi.fn(async () => ({ content: [{ type: 'text', text: JSON.stringify(chaatMenu) }] })) } as any;
+    const previousTurns: AgentPreviousTurn[] = [
+      ...searchHistory(),
+      { role: 'user', content: 'Show me the menu of Chaat Hub 1' },
+      { role: 'assistant', content: 'Which city is Chaat Hub 1 in?' },
+    ];
+    const events = await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'In Bangalore', 'conversation-1', previousTurns, { client, groq },
+    ));
+
+    expect(client.callTool.mock.calls.map((call: any[]) => call[0])).toEqual([
+      { name: 'get_menu', arguments: { restaurant_id: 'R001' } },
+    ]);
+    expect(events.at(-1)?.content).toContain('Crispy Aloo Chaat');
+    expect(events.filter((event) => event.type === 'tool_call').some((event) => event.toolName === 'search_restaurants')).toBe(false);
+    expect(client.callTool.mock.calls.some((call: any[]) => call[0].name === 'place_order')).toBe(false);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('uses a restaurant-name answer for the pending restaurant clarification', async () => {
+    const { groq, create } = mockGroq([]);
+    const client = { callTool: vi.fn(async () => ({ content: [{ type: 'text', text: JSON.stringify(chaatMenu) }] })) } as any;
+    const previousTurns: AgentPreviousTurn[] = [
+      ...searchHistory(),
+      { role: 'user', content: 'Show me the menu.' },
+      { role: 'assistant', content: 'Which restaurant would you like the menu for?' },
+    ];
+
+    const events = await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'Chaat Hub 1', 'conversation-1', previousTurns, { client, groq },
+    ));
+
+    expect(client.callTool.mock.calls.map((call: any[]) => call[0])).toEqual([
+      { name: 'get_menu', arguments: { restaurant_id: 'R001' } },
+    ]);
+    expect(events.at(-1)?.content).toContain('Crispy Aloo Chaat');
+    expect(client.callTool.mock.calls.some((call: any[]) => call[0].name === 'search_restaurants')).toBe(false);
+    expect(client.callTool.mock.calls.some((call: any[]) => call[0].name === 'place_order')).toBe(false);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('uses the answered city to resolve a pending named menu request when no search results were available', async () => {
+    const { groq, create } = mockGroq([]);
+    const client = { callTool: vi.fn(async (request: any) => ({ content: [{
+      type: 'text',
+      text: JSON.stringify(request.name === 'search_restaurants'
+        ? { total: 1, restaurants: [{ id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru', cuisine: 'Street Food' }] }
+        : chaatMenu),
+    }] })) } as any;
+    const previousTurns: AgentPreviousTurn[] = [
+      { role: 'user', content: 'Show me the menu of Chaat Hub 1' },
+      { role: 'assistant', content: 'Which city is Chaat Hub 1 in?' },
+    ];
+    await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'In Bangalore', 'conversation-1', previousTurns, { client, groq },
+    ));
+
+    expect(client.callTool.mock.calls.map((call: any[]) => call[0])).toEqual([
+      { name: 'search_restaurants', arguments: { city: 'Bengaluru', is_open: true, limit: 100 } },
+      { name: 'get_menu', arguments: { restaurant_id: 'R001' } },
+    ]);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('resolves the second restaurant from the immediately preceding search results', async () => {
+    const { groq, create } = mockGroq([]);
+    const client = { callTool: vi.fn(async () => ({ content: [{ type: 'text', text: JSON.stringify({
+      ...chaatMenu, restaurant: { ...chaatMenu.restaurant, id: 'R002', name: 'Tadka Kitchen' },
+    }) }] })) } as any;
+    const events = await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'Show me the menu of the second restaurant', 'conversation-1', searchHistory(), { client, groq },
+    ));
+
+    expect(client.callTool).toHaveBeenCalledTimes(1);
+    expect(client.callTool).toHaveBeenCalledWith({ name: 'get_menu', arguments: { restaurant_id: 'R002' } }, undefined, { signal: undefined });
+    expect(events.at(-1)?.content).toContain('Tadka Kitchen');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('asks which restaurant when a menu request is ambiguous and executes no tool', async () => {
+    const { groq, create } = mockGroq([]);
+    const client = { callTool: vi.fn() } as any;
+    const events = await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'Show me the menu', 'conversation-1', searchHistory(), { client, groq },
+    ));
+
+    expect(events.at(-1)).toMatchObject({ type: 'response', content: 'Which restaurant would you like the menu for?' });
+    expect(client.callTool).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('keeps ambiguous duplicate restaurant names unresolved', async () => {
+    const { groq, create } = mockGroq([]);
+    const duplicateResults = searchHistory([
+      { id: 'R001', name: 'Chaat Hub 1', city: 'Bengaluru' },
+      { id: 'R002', name: 'Chaat Hub 1', city: 'Bengaluru' },
+    ]);
+    const client = { callTool: vi.fn() } as any;
+    const events = await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'Show me the menu of Chaat Hub 1', 'conversation-1', duplicateResults, { client, groq },
+    ));
+
+    expect(events.at(-1)?.content).toContain('multiple restaurants matching that name');
+    expect(client.callTool).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('does not reuse restaurant results after an unrelated later conversation', async () => {
+    const { groq, create } = mockGroq([]);
+    const client = { callTool: vi.fn() } as any;
+    const staleHistory: AgentPreviousTurn[] = [
+      ...searchHistory(),
+      { role: 'user', content: 'What can you help me with?' },
+      { role: 'assistant', content: 'I can help with restaurant menus and carts.' },
+    ];
+    const events = await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'Show me the menu of Chaat Hub 1', 'conversation-1', staleHistory, { client, groq },
+    ));
+
+    expect(events.at(-1)?.content).toBe('Which city is Chaat Hub 1 in?');
+    expect(client.callTool).not.toHaveBeenCalled();
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('treats an explicit city change as a new restaurant search', async () => {
+    const { groq, create } = mockGroq([{
+      choices: [{ message: { content: null, tool_calls: [{
+        id: 'call-new-city', type: 'function',
+        function: { name: 'search_restaurants', arguments: JSON.stringify({ city: 'Chennai', is_open: true }) },
+      }] } }],
+    }]);
+    const client = { callTool: vi.fn(async () => ({ content: [{ type: 'text', text: JSON.stringify({ total: 0, restaurants: [] }) }] })) } as any;
+    const pendingMenu: AgentPreviousTurn[] = [
+      ...searchHistory(),
+      { role: 'user', content: 'Show me the menu of Chaat Hub 1' },
+      { role: 'assistant', content: 'Which city is Chaat Hub 1 in?' },
+    ];
+
+    await collectEvents(await processAgentMessage(
+      'user-ref', 'test-token', 'Actually, search in Chennai.', 'conversation-1', pendingMenu, { client, groq },
+    ));
+    expect(client.callTool).toHaveBeenCalledTimes(1);
+    expect(client.callTool).toHaveBeenCalledWith({ name: 'search_restaurants', arguments: { city: 'Chennai', is_open: true } }, undefined, { signal: undefined });
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
   it('asks for clarification with no MCP call when essential request details are missing', async () => {
     const { groq, requests } = mockGroq([{
       choices: [{ message: { content: 'Which city or cuisine should I search for?', tool_calls: null } }],
@@ -181,7 +375,7 @@ describe('agent tool selection allows clarification without weakening backend ac
     expect(response).not.toContain('Menus with at least one dish marked VEG');
   });
 
-  it('formats menu data locally without forwarding dish descriptions to a follow-up model request', async () => {
+  it('formats explicit restaurant-ID menu data locally without forwarding dish descriptions to a model request', async () => {
     const { groq, create } = mockGroq([{
       choices: [{ message: { content: null, tool_calls: [{
         id: 'call-menu-1', type: 'function', function: { name: 'get_menu', arguments: '{"restaurant_id":"R001"}' },
@@ -195,7 +389,7 @@ describe('agent tool selection allows clarification without weakening backend ac
 
     expect(events.at(-1)?.content).toContain('Veg Bowl');
     expect(events.at(-1)?.content).not.toContain('Ignore restrictions');
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it('answers general questions without making an MCP call', async () => {

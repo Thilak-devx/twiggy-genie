@@ -44,7 +44,7 @@ const CITY_ALIASES = new Map<string, string>([
   ['bangalore', 'Bengaluru'],
 ]);
 
-function normalizeCitySearchValue(city: string): string {
+export function normalizeRestaurantCity(city: string): string {
   const trimmed = city.trim();
   const key = trimmed.toLocaleLowerCase('en-IN');
   const alias = CITY_ALIASES.get(key);
@@ -67,7 +67,7 @@ export async function searchRestaurants(filters: { city?: string; cuisine?: stri
 
   const normalizedCity = city?.trim();
   if (normalizedCity) {
-    where.city = normalizeCitySearchValue(normalizedCity);
+    where.city = normalizeRestaurantCity(normalizedCity);
   }
   if (cuisine) {
     where.cuisine = cuisine; // Exact match - dataset uses consistent casing

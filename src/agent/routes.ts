@@ -23,6 +23,14 @@ async function persistCompletedAssistantEvents(conversationId: string, events: A
   const errors = events.filter((event) => event.type === 'error' && event.content);
 
   await prisma.$transaction(async (tx) => {
+    const latestTurn = await tx.conversationTurn.findFirst({
+      where: { conversationId },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { createdAt: true },
+    });
+    let nextTimestamp = Math.max(Date.now(), (latestTurn?.createdAt.getTime() ?? 0) + 1);
+    const nextCreatedAt = () => new Date(nextTimestamp++);
+
     if (toolCalls.length > 0) {
       await tx.conversationTurn.create({
         data: {
@@ -30,6 +38,7 @@ async function persistCompletedAssistantEvents(conversationId: string, events: A
           role: 'assistant',
           content: '',
           toolCalls: JSON.stringify(toolCalls),
+          createdAt: nextCreatedAt(),
         },
       });
     }
@@ -44,6 +53,7 @@ async function persistCompletedAssistantEvents(conversationId: string, events: A
             name: event.toolName,
             output: event.toolOutput,
           }]),
+          createdAt: nextCreatedAt(),
         },
       });
     }
@@ -54,6 +64,7 @@ async function persistCompletedAssistantEvents(conversationId: string, events: A
           role: 'assistant',
           content: event.content!,
           toolCalls: JSON.stringify([]),
+          createdAt: nextCreatedAt(),
         },
       });
     }
@@ -64,6 +75,7 @@ async function persistCompletedAssistantEvents(conversationId: string, events: A
           role: 'assistant',
           content: `Error: ${event.content}`,
           toolCalls: JSON.stringify([]),
+          createdAt: nextCreatedAt(),
         },
       });
     }
@@ -113,11 +125,21 @@ export async function agentRoutes(app: FastifyInstance, options: AgentRouteOptio
     // is appended to the model request exactly once.
     const previousTurns = await prisma.conversationTurn.findMany({
       where: { conversationId: convId },
-      orderBy: { createdAt: 'asc' },
-      select: { role: true, content: true, toolCalls: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { role: true, content: true, toolCalls: true, createdAt: true },
     }) as AgentPreviousTurn[];
+    const latestPreviousTimestamp = previousTurns.reduce((latest, turn) => {
+      const timestamp = turn.createdAt?.getTime() ?? 0;
+      return Math.max(latest, timestamp);
+    }, 0);
     await prisma.conversationTurn.create({
-      data: { conversationId: convId, role: 'user', content: message, toolCalls: JSON.stringify([]) },
+      data: {
+        conversationId: convId,
+        role: 'user',
+        content: message,
+        toolCalls: JSON.stringify([]),
+        createdAt: new Date(Math.max(Date.now(), latestPreviousTimestamp + 1)),
+      },
     });
 
     const fastifyHeaders: import('node:http').OutgoingHttpHeaders = {};

@@ -8,7 +8,13 @@
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Groq } from 'groq-sdk';
+import { randomUUID } from 'node:crypto';
 import { mockGroqProvider } from './mockProvider';
+import {
+  findRestaurantReferencesInText,
+  resolveDeterministicMenuTurn,
+  type ConversationRestaurantReference,
+} from './conversationContext';
 
 // Agent event types for streaming
 export interface AgentEvent {
@@ -232,6 +238,12 @@ CRITICAL RULES:
 6. Never make business decisions - delegate all actions to MCP tools
 7. Never invent a search filter. In particular, dietary preferences and restrictions such as vegetarian, vegan, Jain, or allergen-free are not cuisine categories and must never be passed as the cuisine argument. The restaurant search tool has no restaurant-level dietary filter. For dietary suitability, search by the requested city and availability without a cuisine filter, and do not claim that a restaurant is suitable unless trusted structured dish metadata has been checked.
 
+CONVERSATION CONTINUITY:
+- Treat the latest assistant clarification as pending until the user answers it. Interpret short answers such as a city or restaurant name in the context of that question; do not restart discovery just because the answer contains a city.
+- Reuse a city and restaurant IDs from the immediately preceding search results. When a restaurant is identified, a menu request uses get_menu for that result's exact restaurant_id.
+- Resolve ordinal references such as "the second restaurant" only against the immediately preceding search result order. If the target is missing or multiple records match a name, ask a focused clarification instead of guessing.
+- A clearly phrased new search request, such as "Actually, search in Chennai", overrides older city context.
+
 TOOL SELECTION:
 - Use an MCP tool before reporting results that depend on current restaurant, menu, cart, or order data, and for requested commerce actions.
 - If essential information is missing, ask the user a clarifying question without calling a tool.
@@ -254,6 +266,7 @@ export interface AgentPreviousTurn {
   role: string;
   content: string;
   toolCalls?: string;
+  createdAt?: Date;
 }
 
 export interface AgentDependencies {
@@ -330,6 +343,105 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw new DOMException('The operation was aborted', 'AbortError');
 }
 
+interface McpInvocationResult {
+  ok: boolean;
+  output?: unknown;
+}
+
+async function* invokeAgentMcpTool(
+  client: Pick<Client, 'callTool'>,
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  signal?: AbortSignal,
+): AsyncGenerator<AgentEvent, McpInvocationResult, unknown> {
+  const toolCallId = `agent-${randomUUID()}`;
+  yield { type: 'tool_call', toolName, toolCallId, toolInput, content: `Calling ${toolName}...` };
+  try {
+    throwIfAborted(signal);
+    const result = await client.callTool({ name: toolName, arguments: toolInput }, undefined, { signal });
+    throwIfAborted(signal);
+    const text = (result.content as Array<{ text?: string }> | undefined)?.find((item) => typeof item.text === 'string')?.text;
+    let output: unknown = result.content;
+    if (typeof text === 'string') {
+      try { output = JSON.parse(text); } catch { output = text; }
+    }
+    yield { type: 'tool_result', toolName, toolCallId, toolInput, toolOutput: output };
+    return { ok: !result.isError, output };
+  } catch {
+    if (signal?.aborted) return { ok: false };
+    yield { type: 'error', content: 'The requested action could not be completed.' };
+    return { ok: false };
+  }
+}
+
+function restaurantMatchesFromOutput(output: unknown, name: string): ConversationRestaurantReference[] {
+  if (!output || typeof output !== 'object' || !Array.isArray((output as Record<string, unknown>).restaurants)) return [];
+  const restaurants = ((output as Record<string, unknown>).restaurants as unknown[]).flatMap((value) => {
+    if (!value || typeof value !== 'object') return [];
+    const restaurant = value as Record<string, unknown>;
+    if (typeof restaurant.id !== 'string' || typeof restaurant.name !== 'string') return [];
+    return [{
+      id: restaurant.id,
+      name: restaurant.name,
+      ...(typeof restaurant.city === 'string' ? { city: restaurant.city } : {}),
+      ...(typeof restaurant.cuisine === 'string' ? { cuisine: restaurant.cuisine } : {}),
+    }];
+  });
+  return findRestaurantReferencesInText(name, restaurants)
+    .filter((restaurant) => restaurant.name.trim().toLocaleLowerCase('en-IN') === name.trim().toLocaleLowerCase('en-IN'));
+}
+
+async function* runDeterministicMenuResolution(
+  client: Pick<Client, 'callTool'>,
+  resolution: Exclude<ReturnType<typeof resolveDeterministicMenuTurn>, undefined>,
+  signal?: AbortSignal,
+): AsyncGenerator<AgentEvent, void, unknown> {
+  if (resolution.kind === 'clarification') {
+    yield { type: 'response', content: resolution.content };
+    return;
+  }
+
+  let restaurantId: string;
+  let restaurantName = resolution.restaurantName;
+  if (resolution.kind === 'lookup') {
+    restaurantId = resolution.restaurantId;
+  } else {
+    const search = yield* invokeAgentMcpTool(client, 'search_restaurants', {
+      city: resolution.city,
+      is_open: true,
+      limit: 100,
+    }, signal);
+    if (!search.ok) {
+      yield { type: 'response', content: `I couldn't search ${resolution.city} for ${resolution.restaurantName}. Please try again.` };
+      return;
+    }
+    const matches = restaurantMatchesFromOutput(search.output, resolution.restaurantName);
+    if (matches.length === 0) {
+      yield { type: 'response', content: `I couldn't find ${resolution.restaurantName} in ${resolution.city}. I haven't opened a menu for another restaurant.` };
+      return;
+    }
+    if (matches.length > 1) {
+      const choices = matches.map((restaurant) => `${restaurant.name}${restaurant.cuisine ? ` (${restaurant.cuisine})` : ''}`).join('; ');
+      yield { type: 'response', content: `I found more than one restaurant matching ${resolution.restaurantName} in ${resolution.city}: ${choices}. Which one do you mean?` };
+      return;
+    }
+    restaurantId = matches[0].id;
+    restaurantName = matches[0].name;
+  }
+
+  const menu = yield* invokeAgentMcpTool(client, 'get_menu', { restaurant_id: restaurantId }, signal);
+  if (!menu.ok) {
+    yield { type: 'response', content: `I couldn't retrieve the menu for ${restaurantName}.` };
+    return;
+  }
+  const response = formatReadOnlyToolResult('get_menu', { restaurant_id: restaurantId }, menu.output);
+  yield {
+    type: 'response',
+    content: response ?? `The menu data for ${restaurantName} wasn't available in a readable format.`,
+    toolOutput: menu.output,
+  };
+}
+
 async function processAgentMessage(
   userId: string,
   userToken: string,
@@ -345,6 +457,17 @@ async function processAgentMessage(
     let client = dependencies.client;
     try {
       throwIfAborted(dependencies.signal);
+      const menuResolution = resolveDeterministicMenuTurn(message, previousTurns);
+      if (menuResolution?.kind === 'clarification') {
+        yield { type: 'response', content: menuResolution.content };
+        return;
+      }
+      if (menuResolution) {
+        if (!client) client = await createMcpClient(userToken);
+        yield* runDeterministicMenuResolution(client, menuResolution, dependencies.signal);
+        return;
+      }
+
       if (!client) client = await createMcpClient(userToken);
       const groq = dependencies.groq ?? getGroqClient();
       const previousTurnMessages = reconstructHistory(previousTurns);
@@ -619,12 +742,21 @@ function formatReadOnlyToolResult(toolName: string, args: any, result: any): str
     const restaurant = result.restaurant as Record<string, unknown> | undefined;
     const restaurantName = typeof restaurant?.name === 'string' ? restaurant.name : 'the selected restaurant';
     const dishes = result.dishes as Array<Record<string, unknown>>;
+    if (dishes.length === 0) return `No dishes are currently listed for ${restaurantName}.`;
     const entries = dishes.slice(0, 12).map((dish) => {
       const name = typeof dish.name === 'string' ? dish.name : String(dish.id ?? 'Dish');
       const price = typeof dish.price === 'number' ? ` — ₹${dish.price}` : '';
-      const diet = typeof dish.veg_type === 'string' ? ` (${dish.veg_type.toLowerCase()})` : '';
-      const jain = dish.jain_friendly === true ? ', Jain friendly' : '';
-      return `• ${name}${price}${diet}${jain}`;
+      const metadata: string[] = [];
+      if (typeof dish.veg_type === 'string') metadata.push(dish.veg_type.toLowerCase());
+      if (dish.jain_friendly === true) metadata.push('Jain friendly');
+      if (Array.isArray(dish.allergens)) {
+        const allergens = dish.allergens.filter((allergen): allergen is string => typeof allergen === 'string');
+        metadata.push(allergens.length > 0 ? `allergens: ${allergens.join(', ').toLowerCase()}` : 'no listed allergens');
+      }
+      if (typeof dish.spice_level === 'number') metadata.push(`spice level ${dish.spice_level}`);
+      if (typeof dish.prep_minutes === 'number') metadata.push(`${dish.prep_minutes} min prep`);
+      const details = metadata.length > 0 ? ` (${metadata.join('; ')})` : '';
+      return `• ${name}${price}${details}`;
     });
     const remainder = Math.max(0, dishes.length - entries.length);
     return [`Here is the menu for ${restaurantName}:`, ...entries, ...(remainder ? [`And ${remainder} more dishes.`] : [])].join('\n');
