@@ -3,6 +3,7 @@
  * Handles user registration, login, JWT token management
  */
 
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import { SignJWT, jwtVerify, JWTPayload } from 'jose';
 import prisma from '../common/prisma';
@@ -16,6 +17,9 @@ import { getJwtSecretText } from '../common/config';
 const JWT_SECRET = new TextEncoder().encode(getJwtSecretText());
 const ACCESS_TOKEN_EXPIRY = '1h';
 const REFRESH_TOKEN_EXPIRY = '7d';
+
+// Delivery address consent configuration
+const CONSENT_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
 interface TokenPayload extends JWTPayload {
   userId: string;
@@ -249,4 +253,104 @@ export async function getProfile(userId: string) {
   }
 
   return profile;
+}
+
+/**
+ * Create a delivery address consent for the authenticated user.
+ * Consent is bound to the exact address and city, single-use, and expires after CONSENT_TTL_MS.
+ * Returns the consent token that must be presented to save_delivery_address.
+ */
+export async function createDeliveryAddressConsent(
+  userId: string,
+  address: string,
+  city: string,
+  ttlMs = CONSENT_TTL_MS
+): Promise<{ consentToken: string; expiresAt: Date }> {
+  const consentToken = crypto.randomBytes(32).toString('hex');
+  const expiresAt = new Date(Date.now() + ttlMs);
+
+  await prisma.deliveryAddressConsent.create({
+    data: {
+      userId,
+      address,
+      city: city.trim().toLowerCase(),
+      consentToken,
+      status: 'PENDING',
+      expiresAt,
+    },
+  });
+
+  return { consentToken, expiresAt };
+}
+
+/**
+ * Verify and consume a delivery address consent.
+ * Checks: token exists, belongs to userId, address/city match, status is PENDING, not expired.
+ * On success, marks the consent as USED (single-use).
+ */
+export async function verifyAndConsumeDeliveryAddressConsent(
+  userId: string,
+  consentToken: string,
+  address: string,
+  city: string
+): Promise<void> {
+  const consent = await prisma.deliveryAddressConsent.findUnique({
+    where: { consentToken },
+  });
+
+  if (!consent) {
+    throw Errors.notFound('Delivery address consent not found');
+  }
+
+  if (consent.userId !== userId) {
+    throw Errors.forbidden('Consent belongs to another user');
+  }
+
+  if (consent.status !== 'PENDING') {
+    throw Errors.invalidState(`Consent is ${consent.status.toLowerCase()}`);
+  }
+
+  if (consent.expiresAt.getTime() <= Date.now()) {
+    throw Errors.invalidState('Consent has expired');
+  }
+
+  if (consent.address !== address || consent.city !== city.trim().toLowerCase()) {
+    throw Errors.validationError('Consent does not match the requested address and city');
+  }
+
+  // Single-use: atomically mark as USED
+  const updated = await prisma.deliveryAddressConsent.updateMany({
+    where: {
+      consentToken,
+      userId,
+      status: 'PENDING',
+      expiresAt: { gt: new Date() },
+    },
+    data: { status: 'USED' },
+  });
+
+  if (updated.count !== 1) {
+    throw Errors.invalidState('Consent was already consumed or expired');
+  }
+}
+
+/**
+ * Revoke a delivery address consent (marks as USED to invalidate).
+ * Called when the proposed address changes, invalidating previous consent.
+ */
+export async function revokeDeliveryAddressConsent(userId: string, consentToken: string): Promise<void> {
+  const consent = await prisma.deliveryAddressConsent.findUnique({
+    where: { consentToken },
+  });
+
+  if (!consent || consent.userId !== userId) {
+    return; // Silent no-op for non-existent or cross-user consent
+  }
+
+  if (consent.status === 'PENDING') {
+    await prisma.deliveryAddressConsent.updateMany({
+      where: { consentToken, userId, status: 'PENDING' },
+      data: { status: 'USED' },
+    });
+  }
 }

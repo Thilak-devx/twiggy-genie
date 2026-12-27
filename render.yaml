@@ -1,0 +1,46 @@
+services:
+  - type: web
+    name: twiggy-genie-backend
+    env: node
+    plan: starter
+    region: oregon
+    buildCommand: "npm ci && npm run build:production && npx prisma migrate deploy --schema prisma/postgres/schema.prisma"
+    startCommand: "npm start"
+    envVars:
+      - key: DATABASE_URL
+        sync: true
+      - key: DIRECT_URL
+        sync: true
+      - key: JWT_SECRET
+        generateValue: true
+      - key: NODE_ENV
+        value: production
+      - key: CORS_ORIGIN
+        value: https://twiggy-genie-web-gna8.onrender.com
+      - key: AI_PROVIDER
+        value: groq
+      - key: AI_API_KEY
+        sync: true
+      - key: AI_MODEL
+        value: openai/gpt-oss-120b
+      - key: MCP_SERVER_URL
+        value: https://twiggy-genie-pt0u.onrender.com/mcp
+      - key: CONFIRMATION_EXPIRY_MINUTES
+        value: "10"
+      - key: HIGH_TOTAL_THRESHOLD
+        value: "2000"
+      - key: TRAVEL_SPEED_KMH
+        value: "25"
+      - key: ETA_BUFFER_MINUTES
+        value: "5"
+      - key: LIFECYCLE_INTERVAL_MS
+        value: "30000"
+      - key: LIFECYCLE_STAGES
+        value: "ACCEPTED,PREPARING,OUT_FOR_DELIVERY,DELIVERED"
+    healthCheckPath: /health
+
+databases:
+  - name: twiggy-genie-db
+    plan: starter
+    region: oregon
+    ipAllowList: []

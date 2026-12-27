@@ -137,6 +137,10 @@ export async function previewOrder(userId: string, input: PreviewOrderInput = {}
   const userCity = normalizeCity(profile.city);
   const restaurantCity = normalizeCity(restaurant.city);
 
+  if (!userCity) {
+    throw Errors.validationError('Delivery address is not set. Please save your delivery address before placing an order.');
+  }
+
   if (!userCity || !restaurantCity) {
     throw Errors.crossCityOrder(userCity || '(not set)', restaurantCity || '(not set)');
   }

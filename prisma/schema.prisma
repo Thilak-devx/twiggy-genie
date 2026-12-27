@@ -27,6 +27,7 @@ model User {
   orders        Order[]
   confirmations Confirmation[]
   conversations Conversation[]
+  deliveryAddressConsents DeliveryAddressConsent[]
 
   @@map("users")
 }
@@ -176,6 +177,23 @@ model Conversation {
   @@index([userId])
   @@index([updatedAt])
   @@map("conversations")
+}
+
+model DeliveryAddressConsent {
+  id          String   @id @default(uuid())
+  userId      String   @map("user_id")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  address     String
+  city        String
+  consentToken String  @unique @map("consent_token")
+  status      String   @default("PENDING") // PENDING | USED | EXPIRED
+  expiresAt   DateTime @map("expires_at")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId, status])
+  @@index([expiresAt])
+  @@map("delivery_address_consents")
 }
 
 model ConversationTurn {

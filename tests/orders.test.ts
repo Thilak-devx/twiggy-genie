@@ -8,6 +8,7 @@ import bcrypt from 'bcryptjs';
 import { testPrisma, createTestUserWithProfile, uniqueId } from './setup';
 import { approveConfirmation, previewOrder, placeOrder, trackOrder, cancelOrder } from '../src/orders/service';
 import { getOrCreateActiveCart, addToCart } from '../src/carts/service';
+import { upsertProfile } from '../src/auth/service';
 import { Errors } from '../src/common/errors';
 
 async function approveAndPlace(userId: string, confirmationId: string, highValue = false) {
@@ -329,6 +330,242 @@ describe('Order Service', () => {
         where: { userId: user.id, status: 'PREVIEWED' },
       });
       expect(cart).toBeDefined();
+    });
+
+    it('should preview a ₹514 cart with valid profile address', async () => {
+      // R001 Chaat Hub 1 in Bengaluru: D0013 Idli Sambar ₹286 + D0010 Lemon Rice ₹228 = ₹514
+      const r001 = await testPrisma.restaurant.create({
+        data: {
+          id: 'R001-test',
+          name: 'Chaat Hub 1',
+          city: 'Bengaluru',
+          cuisine: 'South Indian',
+          description: 'South Indian favourites in Bengaluru',
+          lat: 13.04221,
+          lng: 77.61355,
+          rating: 4.7,
+          openHours: '10:00-23:00',
+          isOpen: true,
+          priceBand: 2,
+        },
+      });
+      const d0013 = await testPrisma.dish.create({
+        data: {
+          id: 'D0013-test',
+          restaurantId: r001.id,
+          name: 'Idli Sambar (Regular)',
+          vegType: 'VEG',
+          jainFriendly: true,
+          spiceLevel: 0,
+          allergens: '[]',
+          price: 286,
+          prepMinutes: 12,
+          rating: 4.2,
+        },
+      });
+      const d0010 = await testPrisma.dish.create({
+        data: {
+          id: 'D0010-test',
+          restaurantId: r001.id,
+          name: 'Lemon Rice (Regular)',
+          vegType: 'VEG',
+          jainFriendly: true,
+          spiceLevel: 2,
+          allergens: JSON.stringify(['peanut']),
+          price: 228,
+          prepMinutes: 25,
+          rating: 3.9,
+        },
+      });
+
+      await addToCart(user.id, { dishId: d0013.id, quantity: 1 });
+      await addToCart(user.id, { dishId: d0010.id, quantity: 1 });
+
+      const result = await previewOrder(user.id);
+
+      expect(result.confirmationId).toBeDefined();
+      expect(result.total).toBe(514);
+      expect(result.requiresReconfirmation).toBe(false);
+      expect(result.deliveryAddress).toBe('Order Test Address');
+      expect(result.restaurant.name).toBe('Chaat Hub 1');
+
+      // Verify confirmation persisted in database
+      const confirmation = await testPrisma.confirmation.findUnique({
+        where: { id: result.confirmationId },
+      });
+      expect(confirmation).toBeDefined();
+      expect(confirmation!.status).toBe('PENDING');
+      const snapshot = JSON.parse(confirmation!.cartSnapshot);
+      expect(snapshot.total).toBe(514);
+    });
+
+    it('should preview with optional budget covering ₹514 cart', async () => {
+      const r001 = await testPrisma.restaurant.create({
+        data: {
+          id: 'R001-budget-test',
+          name: 'Chaat Hub 1',
+          city: 'Bengaluru',
+          cuisine: 'South Indian',
+          description: 'South Indian favourites',
+          lat: 13.04221,
+          lng: 77.61355,
+          rating: 4.7,
+          openHours: '10:00-23:00',
+          isOpen: true,
+          priceBand: 2,
+        },
+      });
+      const d0013 = await testPrisma.dish.create({
+        data: {
+          id: 'D0013-budget-test',
+          restaurantId: r001.id,
+          name: 'Idli Sambar (Regular)',
+          vegType: 'VEG',
+          jainFriendly: true,
+          spiceLevel: 0,
+          allergens: '[]',
+          price: 286,
+          prepMinutes: 12,
+          rating: 4.2,
+        },
+      });
+      const d0010 = await testPrisma.dish.create({
+        data: {
+          id: 'D0010-budget-test',
+          restaurantId: r001.id,
+          name: 'Lemon Rice (Regular)',
+          vegType: 'VEG',
+          jainFriendly: true,
+          spiceLevel: 2,
+          allergens: '[]',
+          price: 228,
+          prepMinutes: 25,
+          rating: 3.9,
+        },
+      });
+
+      await addToCart(user.id, { dishId: d0013.id, quantity: 1 });
+      await addToCart(user.id, { dishId: d0010.id, quantity: 1 });
+
+      // Budget covers ₹514
+      const result = await previewOrder(user.id, { budget: 1000 });
+      expect(result.total).toBe(514);
+
+      // Budget below ₹514 should fail
+      await expect(previewOrder(user.id, { budget: 400 })).rejects.toThrow('exceeds budget');
+    });
+
+    it('should reject preview when profile address/city is missing (not yet saved)', async () => {
+      // User with address but empty city - simulates address not yet saved to profile
+      const userNoCity = await testPrisma.user.create({
+        data: {
+          email: `nocity-${Date.now()}@test.com`,
+          passwordHash: await bcrypt.hash('testpass123', 12),
+          profile: {
+            create: {
+              address: 'Jayangar 4th Block, Bangalore',
+              city: '',
+              lat: 12.9716,
+              lng: 77.5946,
+              diet: 'VEG',
+              allergens: '[]',
+              defaultBudget: null,
+            },
+          },
+        },
+      });
+
+      await addToCart(userNoCity.id, { dishId: vegDishId, quantity: 1 });
+
+      await expect(previewOrder(userNoCity.id)).rejects.toThrow();
+    });
+
+    it('should succeed after saving delivery address to profile (conversational flow)', async () => {
+      // User with no meaningful address in profile - simulates address supplied in chat but not saved
+      const userNoAddr = await testPrisma.user.create({
+        data: {
+          email: `noaddr-${Date.now()}@test.com`,
+          passwordHash: await bcrypt.hash('testpass123', 12),
+          profile: {
+            create: {
+              address: '',
+              city: '',
+              lat: 0,
+              lng: 0,
+              diet: 'VEG',
+              allergens: '[]',
+              defaultBudget: null,
+            },
+          },
+        },
+      });
+
+      const r001 = await testPrisma.restaurant.create({
+        data: {
+          id: 'R001-addr-test',
+          name: 'Chaat Hub 1',
+          city: 'Bengaluru',
+          cuisine: 'South Indian',
+          description: 'South Indian favourites',
+          lat: 13.04221,
+          lng: 77.61355,
+          rating: 4.7,
+          openHours: '10:00-23:00',
+          isOpen: true,
+          priceBand: 2,
+        },
+      });
+      const dish = await testPrisma.dish.create({
+        data: {
+          id: 'D-test-addr',
+          restaurantId: r001.id,
+          name: 'Test Dish',
+          vegType: 'VEG',
+          jainFriendly: true,
+          spiceLevel: 0,
+          allergens: '[]',
+          price: 300,
+          prepMinutes: 20,
+          rating: 4.5,
+        },
+      });
+
+      await addToCart(userNoAddr.id, { dishId: dish.id, quantity: 1 });
+
+      // Preview should fail before address is saved
+      await expect(previewOrder(userNoAddr.id)).rejects.toThrow();
+
+      // Simulate agent saving the address supplied in chat (with user consent)
+      await upsertProfile(userNoAddr.id, {
+        address: 'Jayangar 4th Block near bus stop of Jayangar, Bangalore',
+        city: 'Bengaluru',
+        lat: 12.9716,
+        lng: 77.5946,
+      });
+
+      // Preview should now succeed
+      const result = await previewOrder(userNoAddr.id);
+      expect(result.confirmationId).toBeDefined();
+      expect(result.total).toBe(300);
+      expect(result.deliveryAddress).toBe('Jayangar 4th Block near bus stop of Jayangar, Bangalore');
+    });
+
+    it('should not place an order during preview (creates confirmation only)', async () => {
+      await addToCart(user.id, { dishId: vegDishId, quantity: 1 });
+
+      const result = await previewOrder(user.id);
+
+      // Confirmation should exist but no order should be placed
+      const order = await testPrisma.order.findFirst({
+        where: { userId: user.id },
+      });
+      expect(order).toBeNull();
+
+      const confirmation = await testPrisma.confirmation.findUnique({
+        where: { id: result.confirmationId },
+      });
+      expect(confirmation).toBeDefined();
+      expect(confirmation!.status).toBe('PENDING');
     });
   });
 
