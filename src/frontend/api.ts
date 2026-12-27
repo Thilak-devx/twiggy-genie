@@ -3,8 +3,12 @@
  * Handles MCP Streamable HTTP calls and auth
  */
 
-const API_BASE = '/api';
-const MCP_BASE = '/mcp';
+import { resolveBackendUrls } from './backendUrls';
+
+const { apiBase: API_BASE, mcpBase: MCP_BASE } = resolveBackendUrls({
+  VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL,
+  VITE_MCP_URL: import.meta.env.VITE_MCP_URL,
+});
 
 interface AuthState {
   accessToken: string | null;
@@ -76,6 +80,7 @@ export async function registerUser(data: {
   const response = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
     body: JSON.stringify(data),
   });
   const result = await handleResponse<{
@@ -90,6 +95,7 @@ export async function loginUser(data: { email: string; password: string }) {
   const response = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
     body: JSON.stringify(data),
   });
   const result = await handleResponse<{

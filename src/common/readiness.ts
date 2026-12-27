@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import prisma from './prisma';
+import { getDatabaseProvider, type DatabaseProvider } from './config';
 
 /**
  * Required physical SQLite columns for the application. This contract mirrors
@@ -42,6 +43,7 @@ export const REQUIRED_SCHEMA_COLUMNS = {
 } as const satisfies Record<string, readonly string[]>;
 
 type SqliteColumn = { name: string };
+type PostgresColumn = { table_name: string; column_name: string };
 type SchemaQueryClient = Pick<PrismaClient, '$queryRawUnsafe'>;
 
 export type DatabaseSchemaIssues = {
@@ -57,24 +59,50 @@ export type DatabaseSchemaIssues = {
  */
 export async function inspectDatabaseSchema(
   client: SchemaQueryClient = prisma,
+  provider: DatabaseProvider = getDatabaseProvider(),
 ): Promise<DatabaseSchemaIssues> {
   try {
     // Fail once before issuing one metadata query per table. This keeps a
     // disconnected database from producing a burst of duplicate driver errors.
     await client.$queryRawUnsafe<Array<{ ready: number }>>('SELECT 1 AS ready');
-    const metadata = await Promise.all(
-      Object.entries(REQUIRED_SCHEMA_COLUMNS).map(async ([table, requiredColumns]) => {
-        const rows = await client.$queryRawUnsafe<SqliteColumn[]>(
-          `PRAGMA table_info("${table}")`,
-        );
-        const actual = new Set(rows.map((column) => column.name.toLowerCase()));
-        return {
-          table,
-          missingColumns: requiredColumns.filter((column) => !actual.has(column.toLowerCase())),
-          exists: rows.length > 0,
-        };
-      }),
-    );
+    const tables = Object.keys(REQUIRED_SCHEMA_COLUMNS);
+    const columnsByTable = new Map<string, Set<string>>();
+
+    if (provider === 'sqlite') {
+      await Promise.all(
+        Object.entries(REQUIRED_SCHEMA_COLUMNS).map(async ([table]) => {
+          const rows = await client.$queryRawUnsafe<SqliteColumn[]>(
+            `PRAGMA table_info("${table}")`,
+          );
+          columnsByTable.set(table, new Set(rows.map((column) => column.name.toLowerCase())));
+        }),
+      );
+    } else {
+      // The table names are a fixed application contract. Values are still
+      // bound as parameters so this remains safe if the contract changes.
+      const placeholders = tables.map((_table, index) => `$${index + 1}`).join(', ');
+      const rows = await client.$queryRawUnsafe<PostgresColumn[]>(
+        `SELECT table_name, column_name
+         FROM information_schema.columns
+         WHERE table_schema = current_schema()
+           AND table_name IN (${placeholders})`,
+        ...tables,
+      );
+      for (const row of rows) {
+        const existing = columnsByTable.get(row.table_name) ?? new Set<string>();
+        existing.add(row.column_name.toLowerCase());
+        columnsByTable.set(row.table_name, existing);
+      }
+    }
+
+    const metadata = Object.entries(REQUIRED_SCHEMA_COLUMNS).map(([table, requiredColumns]) => {
+      const actual = columnsByTable.get(table) ?? new Set<string>();
+      return {
+        table,
+        missingColumns: requiredColumns.filter((column) => !actual.has(column.toLowerCase())),
+        exists: actual.size > 0,
+      };
+    });
 
     const missingTables = metadata.filter((entry) => !entry.exists).map((entry) => entry.table);
     const missingColumns = Object.fromEntries(
@@ -91,8 +119,11 @@ export async function inspectDatabaseSchema(
   }
 }
 
-export async function assertDatabaseSchemaReady(client: SchemaQueryClient = prisma): Promise<void> {
-  const issues = await inspectDatabaseSchema(client);
+export async function assertDatabaseSchemaReady(
+  client: SchemaQueryClient = prisma,
+  provider: DatabaseProvider = getDatabaseProvider(),
+): Promise<void> {
+  const issues = await inspectDatabaseSchema(client, provider);
   if (issues.connectionFailed || issues.missingTables.length > 0 || Object.keys(issues.missingColumns).length > 0) {
     throw new Error('Database schema is not ready');
   }

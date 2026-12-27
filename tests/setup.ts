@@ -29,6 +29,7 @@ setPrismaClient(testPrisma);
 
 // Mock environment variables for tests
 vi.stubEnv('DATABASE_URL', TEST_DATABASE_URL);
+vi.stubEnv('DATABASE_PROVIDER', 'sqlite');
 vi.stubEnv('TEST_DATABASE_URL', TEST_DATABASE_URL);
 vi.stubEnv('JWT_SECRET', 'test-secret-key-for-testing-only-min-32-chars-long');
 vi.stubEnv('NODE_ENV', 'test');

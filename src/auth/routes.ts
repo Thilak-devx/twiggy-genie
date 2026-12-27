@@ -11,21 +11,24 @@ import { register, login, verifyAccessToken, refreshAccessToken, getUserById, up
 import { RegisterSchema, LoginSchema, ProfileCreateSchema, ProfileUpdateSchema } from '../common/validation';
 import { Errors } from '../common/errors';
 import { validate } from '../common/validation';
+import { getCorsOrigin, getRefreshCookieOptions } from '../common/config';
+
+function rejectUnexpectedCookieOrigin(request: import('fastify').FastifyRequest, reply: import('fastify').FastifyReply): boolean {
+  const origin = request.headers.origin;
+  if (!origin || origin === getCorsOrigin()) return false;
+  reply.code(403).send({ code: 'FORBIDDEN', message: 'Origin not allowed' });
+  return true;
+}
 
 export async function authRoutes(app: FastifyInstance) {
   // Register
   app.post('/auth/register', async (request, reply) => {
+    if (rejectUnexpectedCookieOrigin(request, reply)) return;
     const input = validate(RegisterSchema, request.body);
     const result = await register(input);
 
     // Set refresh token as httpOnly cookie
-    reply.setCookie('refreshToken', result.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60, // 7 days
-      path: '/',
-    });
+    reply.setCookie('refreshToken', result.refreshToken, getRefreshCookieOptions());
 
     return reply.code(201).send({
       user: result.user,
@@ -35,16 +38,11 @@ export async function authRoutes(app: FastifyInstance) {
 
   // Login
   app.post('/auth/login', async (request, reply) => {
+    if (rejectUnexpectedCookieOrigin(request, reply)) return;
     const input = validate(LoginSchema, request.body);
     const result = await login(input);
 
-    reply.setCookie('refreshToken', result.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60,
-      path: '/',
-    });
+    reply.setCookie('refreshToken', result.refreshToken, getRefreshCookieOptions());
 
     return reply.send({
       user: result.user,
@@ -54,6 +52,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   // Refresh access token
   app.post('/auth/refresh', async (request, reply) => {
+    if (rejectUnexpectedCookieOrigin(request, reply)) return;
     const refreshToken = request.cookies.refreshToken;
 
     if (!refreshToken) {
@@ -126,7 +125,9 @@ export async function authRoutes(app: FastifyInstance) {
 
   // Logout (clear cookie)
   app.post('/auth/logout', async (request, reply) => {
-    reply.clearCookie('refreshToken', { path: '/' });
+    if (rejectUnexpectedCookieOrigin(request, reply)) return;
+    const { path, secure, sameSite } = getRefreshCookieOptions();
+    reply.clearCookie('refreshToken', { path, secure, sameSite });
     return reply.send({ success: true });
   });
 }

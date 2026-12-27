@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { validateProductionEnvironment } from '../src/common/config';
+import { getRefreshCookieOptions, validateProductionEnvironment } from '../src/common/config';
 
 const validProductionEnvironment = {
   NODE_ENV: 'production',
+  DATABASE_PROVIDER: 'postgresql',
   JWT_SECRET: 'a-long-private-random-value-used-only-by-this-test-2026',
-  DATABASE_URL: 'file:./production.db',
+  DATABASE_URL: 'postgresql://twiggy.test/db?schema=public',
+  DIRECT_URL: 'postgresql://twiggy.test/db?schema=public',
   CORS_ORIGIN: 'https://twiggy.example.org',
+  COOKIE_SAME_SITE: 'none',
   AI_PROVIDER: 'groq',
   AI_API_KEY: 'test-only-key-not-a-real-credential',
   AI_MODEL: 'openai/gpt-oss-120b',
@@ -21,10 +24,18 @@ describe('production environment validation', () => {
     ['missing JWT secret', { JWT_SECRET: '' }],
     ['placeholder JWT secret', { JWT_SECRET: 'your-super-secret-jwt-key-change-in-production-min-32-chars' }],
     ['short JWT secret', { JWT_SECRET: 'too-short' }],
+    ['missing database provider', { DATABASE_PROVIDER: '' }],
+    ['SQLite provider in production', { DATABASE_PROVIDER: 'sqlite' }],
+    ['unsupported database provider', { DATABASE_PROVIDER: 'mysql' }],
     ['missing database URL', { DATABASE_URL: '' }],
+    ['non-PostgreSQL runtime URL', { DATABASE_URL: 'file:./production.db' }],
+    ['missing direct migration URL', { DIRECT_URL: '' }],
+    ['non-PostgreSQL migration URL', { DIRECT_URL: 'file:./production.db' }],
     ['missing CORS origin', { CORS_ORIGIN: '' }],
     ['wildcard CORS origin', { CORS_ORIGIN: '*' }],
     ['CORS path', { CORS_ORIGIN: 'https://twiggy.example.org/app' }],
+    ['production refresh cookie is not cross-origin compatible', { COOKIE_SAME_SITE: 'lax' }],
+    ['invalid refresh cookie policy', { COOKIE_SAME_SITE: 'invalid' }],
     ['unsupported provider', { AI_PROVIDER: 'openai' }],
     ['missing live provider credential', { AI_API_KEY: '' }],
     ['missing MCP URL', { MCP_SERVER_URL: '' }],
@@ -42,5 +53,28 @@ describe('production environment validation', () => {
 
   it('does not impose production settings in development or test', () => {
     expect(() => validateProductionEnvironment({ NODE_ENV: 'test' })).not.toThrow();
+  });
+});
+
+describe('refresh cookie policy', () => {
+  it('uses local non-Secure Lax cookies by default', () => {
+    expect(getRefreshCookieOptions({ NODE_ENV: 'development' })).toEqual({
+      httpOnly: true,
+      secure: false,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 604800,
+    });
+  });
+
+  it('requires Secure SameSite=None cookies for production cross-origin auth', () => {
+    expect(getRefreshCookieOptions({ NODE_ENV: 'production' })).toMatchObject({
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+      path: '/',
+    });
+    expect(() => getRefreshCookieOptions({ NODE_ENV: 'production', COOKIE_SAME_SITE: 'lax' })).toThrow(/COOKIE_SAME_SITE=none/);
+    expect(() => getRefreshCookieOptions({ NODE_ENV: 'development', COOKIE_SAME_SITE: 'none' })).toThrow(/requires production HTTPS/);
   });
 });

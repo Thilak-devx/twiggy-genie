@@ -14,7 +14,7 @@ import cors from '@fastify/cors';
 import { startLifecycleSimulator, stopLifecycleSimulator } from './simulator/lifecycle';
 import { registerMcpRoutes } from './mcp/server';
 import { agentRoutes } from './agent/routes';
-import { getJwtSecretText, validateProductionEnvironment } from './common/config';
+import { getCorsOrigin, getJwtSecretText, validateProductionEnvironment } from './common/config';
 import { assertDatabaseSchemaReady } from './common/readiness';
 import { registerPublicAuthRateLimit } from './common/rateLimit';
 
@@ -38,7 +38,7 @@ export async function buildApp() {
   });
 
   await app.register(cors, {
-    origin: process.env.CORS_ORIGIN || 'http://localhost:5173',
+    origin: getCorsOrigin(),
     credentials: true,
   });
 

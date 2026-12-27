@@ -18,7 +18,7 @@ The backend is the authority for ownership, cart contents, prices, safety restri
 ## Requirements
 
 - Node.js 20 or newer and npm.
-- SQLite for the current Prisma schema and migrations.
+- SQLite for local development, Vitest, and offline evaluation; a separate PostgreSQL schema/client is available for production builds.
 - A Groq API key for live agent responses. HTTP, commerce, MCP, tests, and offline evaluation do not require live model calls. Deterministic mock-provider mode is available for local/demo workflows.
 
 ## Local setup
@@ -33,9 +33,9 @@ Edit `.env`: replace the development JWT placeholder with a randomly generated s
 Initialize a new local database and load the checked-in dataset:
 
 ```powershell
-npm run prisma:generate
+npm run prisma:generate:sqlite
 $env:RUST_LOG = 'info'
-npx prisma migrate deploy --schema prisma/schema.prisma
+npm run prisma:migrate:deploy:sqlite
 npm run db:seed
 ```
 
@@ -57,11 +57,17 @@ Open `http://localhost:5173`. The Vite development server proxies `/api` and `/m
 
 | Variable | Purpose | Default or requirement |
 | --- | --- | --- |
-| `DATABASE_URL` | Prisma SQLite database URL | `file:./dev.db` in `.env.example` |
+| `DATABASE_PROVIDER` | Selects the Prisma runtime client | `sqlite` locally/tests; production requires `postgresql` |
+| `DATABASE_URL` | Runtime Prisma connection URL | SQLite: `file:./dev.db`; PostgreSQL: pooled PostgreSQL URL |
+| `DIRECT_URL` | Direct PostgreSQL migration URL | Required in PostgreSQL production; not used by SQLite |
+| `VITE_API_BASE_URL` | Public frontend API endpoint | Same-origin `/api` locally; production build URL ends in `/api` |
+| `VITE_MCP_URL` | Public frontend MCP endpoint | Same-origin `/mcp` locally; production build URL ends in `/mcp` |
+| `VITE_DEV_BACKEND_URL` | Vite development proxy target | `http://localhost:3000` |
 | `JWT_SECRET` | Signs access and refresh tokens and the cookie | Set a private random secret; production requires at least 32 non-placeholder characters |
 | `NODE_ENV` | Runtime environment | `development`; use `production` in deployment |
 | `PORT`, `HOST` | Backend listen address | `3000`, `0.0.0.0` |
 | `CORS_ORIGIN` | Exact browser origin allowed by credentialed CORS | `http://localhost:5173`; required in production |
+| `COOKIE_SAME_SITE` | Refresh-cookie cross-site policy | `lax` locally; production requires `none` and Secure |
 | `AI_PROVIDER` | Agent provider | `groq` (the only implemented provider) |
 | `AI_API_KEY` | Groq credential | Needed only for live agent requests; never commit or log it |
 | `AI_MODEL` | Groq chat model ID | `openai/gpt-oss-120b`; the value is used by both agent calls |
@@ -71,7 +77,7 @@ Open `http://localhost:5173`. The Vite development server proxies `/api` and `/m
 | `TRAVEL_SPEED_KMH`, `ETA_BUFFER_MINUTES` | ETA calculation inputs | `25`, `5` |
 | `LIFECYCLE_INTERVAL_MS`, `LIFECYCLE_STAGES` | In-process order lifecycle simulator | `30000`; default stages in `.env.example` |
 
-Production configuration is checked at app startup. Set `CORS_ORIGIN` to one exact `http://` or `https://` origin. Use same-site frontend/backend hosting for the refresh cookie, which is `HttpOnly`, `SameSite=Lax`, and `Secure` in production.
+Production configuration is checked at app startup. Set `DATABASE_PROVIDER=postgresql`, `DATABASE_URL`, and `DIRECT_URL`; PostgreSQL never falls back to SQLite. The PostgreSQL client is generated separately under `node_modules/.prisma/client-postgres`. `npm run build:production` generates that client before TypeScript compilation. `npm test`, local development, and offline evaluation generate/use the SQLite client. The latest reported disposable PostgreSQL integration run passed 6/6; this is not a production-host or remote-database test. Set `CORS_ORIGIN` to exactly the deployed frontend origin. For a separate frontend service, set `VITE_API_BASE_URL` and `VITE_MCP_URL` at frontend build time to the backend's public `/api` and `/mcp` endpoints. Set `COOKIE_SAME_SITE=none`; production sends the refresh cookie as `HttpOnly; Secure; SameSite=None`. Browser API requests include credentials for registration, login, refresh, logout, MCP, and the authenticated API.
 
 ## API and MCP
 
@@ -116,7 +122,7 @@ The offline evaluation runs actual backend routes and official MCP clients again
 - [`docs/PHASE5_SECURITY_AUDIT.md`](docs/PHASE5_SECURITY_AUDIT.md): adversarial coverage and known data limitations.
 - [`docs/PRISMA_MIGRATION_VERIFICATION.md`](docs/PRISMA_MIGRATION_VERIFICATION.md): migration engine findings and safe baseline procedure for the existing local database.
 
-The Prisma provider is currently SQLite. PostgreSQL is not supported by this schema/migration set. A deployment needs a persistent volume mounted at the SQLite database path and exactly one application instance; ephemeral storage loses data on restart, and multiple instances are unsafe with the process-local order lifecycle simulator. The app is a hackathon demo and must not be presented as a real food-ordering or fulfillment service. No deployment or production database migration is performed by this repository's setup commands. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for demo configuration and migration precautions.
+SQLite remains the local/test provider. Production runtime selection for a separately generated PostgreSQL Prisma Client is implemented, with its own baseline migration tree. Provider-aware readiness and safe disposable integration checks are documented in [`docs/POSTGRES_INTEGRATION.md`](docs/POSTGRES_INTEGRATION.md); do not claim PostgreSQL runtime compatibility until that opt-in suite has actually passed. The app is a hackathon demo and must not be presented as a real food-ordering or fulfillment service. No remote database migration or deployment is performed by repository setup commands. See [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for demo configuration and migration precautions.
 
 ## Project layout
 

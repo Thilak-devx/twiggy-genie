@@ -84,6 +84,7 @@ const databasePath = path.join(tempDirectory, 'evaluation.db');
 const databaseUrl = `file:${databasePath}?schema=public`;
 writeFileSync(databasePath, '');
 process.env.DATABASE_URL = databaseUrl;
+process.env.DATABASE_PROVIDER = 'sqlite';
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'twiggy-phase6-evaluation-secret-32-chars-minimum';
 process.env.HIGH_TOTAL_THRESHOLD = '2000';

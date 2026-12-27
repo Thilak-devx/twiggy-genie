@@ -40,3 +40,6 @@ prisma/.runtime-tests-*/
 # Temporary files
 *.tmp
 *.temp
+
+# Local development secrets
+start_servers.bat

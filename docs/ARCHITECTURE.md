@@ -9,7 +9,7 @@ flowchart LR
   Agent[Groq agent service]
   MCP[Official MCP SDK Streamable HTTP at /mcp]
   Commerce[Commerce and auth services]
-  DB[(Prisma SQLite database)]
+  DB[(Prisma SQLite or PostgreSQL database)]
   Groq[Groq chat completions API]
 
   Browser -->|HTTP and SSE /api| API
@@ -27,15 +27,15 @@ The Fastify app is the authority for authentication, ownership, validation, tota
 
 ## HTTP, frontend, and startup
 
-The Vite client uses same-origin relative paths (`/api`, `/mcp`). In development Vite proxies both to port 3000. A deployment should serve the client and backend on one site or provide a reverse proxy with the exact browser origin set in `CORS_ORIGIN`. Registration and login return a short-lived access token and set a seven-day HTTP-only refresh cookie. Access tokens expire after one hour. In production the cookie is `Secure` and `SameSite=Lax`.
+The Vite client defaults to same-origin relative paths (`/api`, `/mcp`). In development, `VITE_DEV_BACKEND_URL` selects the Fastify target for both Vite proxies. For separate production services, set the frontend build-time `VITE_API_BASE_URL` and `VITE_MCP_URL` to the backend's exact public `/api` and `/mcp` endpoints. Browser requests include credentials. Fastify permits the exact frontend origin from `CORS_ORIGIN` and enables credentialed CORS; production refresh cookies use `HttpOnly`, `Secure`, and `SameSite=None`.
 
 `src/index.ts` loads `.env` before importing the app, starts Fastify, and closes it on `SIGINT` or `SIGTERM`. Closing the app stops the in-process lifecycle simulator and waits for an active cycle to finish. Cycles do not overlap. `/health` is process liveness; `/ready` reads required scalar fields from each application model so missing tables or columns return HTTP 503. It does not call the AI provider or expose database errors.
 
 ## Data and database
 
-Prisma schema and committed migration use SQLite. Relative `DATABASE_URL="file:./dev.db"` is resolved from `prisma/schema.prisma`, yielding `prisma/dev.db`. The schema contains users/profiles, restaurants/dishes, carts/items, confirmations, orders, conversations, and conversation turns. The checked-in seed data preserves restaurant IDs R001–R120 and dish IDs D0001–D3000.
+Local development, Vitest, and offline evaluation use `prisma/schema.prisma` and the existing SQLite migration history. `DATABASE_PROVIDER=sqlite` selects the normal `@prisma/client`. The separate `prisma/postgres/schema.prisma` mirrors all ten current models and writes a PostgreSQL client to `node_modules/.prisma/client-postgres`; `DATABASE_PROVIDER=postgresql` selects that generated client. Production requires PostgreSQL `DATABASE_URL` and `DIRECT_URL`; it does not fall back to SQLite. The PostgreSQL baseline and migration lock are separate from the SQLite history. Serialized allergen, cart snapshot, and tool-call fields remain strings in both providers.
 
-The current schema does not support PostgreSQL. Do not point it at a PostgreSQL URL or claim PostgreSQL production support. SQLite deployment requires a persistent volume containing the database and exactly one application instance; the lifecycle simulator is process-local. Its status updates are conditional on the expected status to prevent cancellation races, but it is not a distributed scheduler. Converting providers requires schema and migration changes plus a separately reviewed data migration.
+The latest reported disposable PostgreSQL integration run passed 6/6. `/ready` uses SQLite `PRAGMA` metadata for SQLite and PostgreSQL `information_schema` metadata for PostgreSQL. This local integration evidence does not cover the remote deployment database or hosting environment. The lifecycle simulator is process-local; even with PostgreSQL, run one application instance unless a distributed scheduler is added. SQLite data and migration history are not automatically copied to PostgreSQL.
 
 The repository's existing `prisma/dev.db` has no Prisma migration history and differs from the committed baseline. It must not receive `migrate deploy` until it is backed up, reconciled, and baselined using the procedure in [`PRISMA_MIGRATION_VERIFICATION.md`](PRISMA_MIGRATION_VERIFICATION.md). That procedure was tested on disposable databases/copies only.
 

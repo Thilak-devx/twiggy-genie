@@ -4,7 +4,10 @@
  * Supports runtime reconfiguration for testing
  */
 
-import { PrismaClient } from '@prisma/client';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import type { PrismaClient } from '@prisma/client';
+import { getDatabaseProvider, type DatabaseProvider } from './config';
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
@@ -12,13 +15,44 @@ const globalForPrisma = globalThis as unknown as {
 
 let _prisma: PrismaClient | null = null;
 
+type PrismaClientConstructor = new (options?: any) => PrismaClient;
+
+const requireFromProject = createRequire(path.resolve(process.cwd(), 'package.json'));
+
+function getPrismaClientConstructor(provider: DatabaseProvider): PrismaClientConstructor {
+  if (provider === 'sqlite') {
+    const sqliteModule = requireFromProject('@prisma/client') as { PrismaClient?: PrismaClientConstructor };
+    if (!sqliteModule.PrismaClient) {
+      throw new Error('SQLite Prisma Client is unavailable. Run npm run prisma:generate:sqlite.');
+    }
+    return sqliteModule.PrismaClient;
+  }
+
+  try {
+    const postgresClientPath = path.resolve(process.cwd(), 'node_modules/.prisma/client-postgres');
+    const postgresModule = requireFromProject(postgresClientPath) as { PrismaClient?: PrismaClientConstructor };
+    if (!postgresModule.PrismaClient) throw new Error();
+    return postgresModule.PrismaClient;
+  } catch {
+    throw new Error('PostgreSQL is selected, but its Prisma Client is unavailable. Run npm run prisma:generate:postgres before starting.');
+  }
+}
+
+/** Create a provider-specific client without connecting to the database. */
+export function createPrismaClient(provider: DatabaseProvider = getDatabaseProvider()): PrismaClient {
+  const PrismaClientForProvider = getPrismaClientConstructor(provider);
+  return new PrismaClientForProvider({
+    log: process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
+  });
+}
+
 export function getPrismaClient(): PrismaClient {
   if (!_prisma) {
-    _prisma = globalForPrisma.prisma ?? new PrismaClient({
-      log: process.env.NODE_ENV === 'development' ? ['query', 'error', 'warn'] : ['error'],
-    });
+    const provider = getDatabaseProvider();
+    _prisma = (provider === 'sqlite' ? globalForPrisma.prisma : undefined)
+      ?? createPrismaClient(provider);
     
-    if (process.env.NODE_ENV !== 'production') {
+    if (provider === 'sqlite' && process.env.NODE_ENV !== 'production') {
       globalForPrisma.prisma = _prisma;
     }
   }
